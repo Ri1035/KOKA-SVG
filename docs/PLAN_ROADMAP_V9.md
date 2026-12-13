@@ -1,7 +1,7 @@
 # VectorKit v9 演进总纲（UI 工作台 + 软件图标生成 + 自研亚像素引擎路线）
 
 > **单一事实来源（防上下文淹没）**：本文档统筹后续演进方向与边界定义；新对话/切换模型交接请同时阅读 [`HANDOVER_NEXT_MODEL.md`](./HANDOVER_NEXT_MODEL.md)。
-> - **当前演进版本**：**`v9.3`**（自研亚像素精绘引擎 + 图标 1:1 SVG 导出；详细规格见 [`PLAN_ENGINE_V93.md`](./PLAN_ENGINE_V93.md)）
+> - **当前演进版本**：**`v9.5`**（二阶亚像素精绘引擎 + 纯 JS Web Worker + 可视化调色板 + 图标生成 SVG/线框实时预览、超椭圆与全套 ZIP 包；详见 [`PLAN_V94_V95.md`](./PLAN_V94_V95.md)）
 > - **重构前历史回滚点**：**`v8.8`**（提交 `1c12930`，已打 Git Tag `v8.8` 与 GitHub Release，Cloudflare Pages 部署 `70406edc`）
 
 ---
@@ -71,16 +71,17 @@
    - 提供常用圆角（0% / 22% / 50%）与纯色/透明底板选配，右侧配备浅色/深色/棋盘格实时预览及小尺寸微缩检视。
 3. **支持输入与导出**：支持位图与 `.svg`（`resvg` 无损直出），支持从「位图→矢量」成品一键转入；导出标准 **1:1 PNG**（含 `16–1024 px` 预设及自定义像素），并附带零依赖纯 JS Windows **`.ico`** 多帧导出。
 
-### Phase 2B · `v9.3` – `v9.5`：自研亚像素与共享边界精绘引擎 + 图标真矢量 SVG 导出
+### Phase 2B · `v9.3` – `v9.5`：自研亚像素精绘引擎、纯 JS Web Worker、色板交互与图标套件（已完成）
 
-> 完整算法与验收规格见 [`PLAN_ENGINE_V93.md`](./PLAN_ENGINE_V93.md)。
+> 算法与验收规格见 [`PLAN_ENGINE_V93.md`](./PLAN_ENGINE_V93.md) 与 [`PLAN_V94_V95.md`](./PLAN_V94_V95.md)。
 
-- **`v9.3` 亚像素精绘引擎首发上线 + 图标 1:1 SVG 导出**（进行中）：
-  - 全链路落地 `precision-engine.js`（参考 Diebel 2008 / `zavants/VectorFree` MIT/Apache-2.0 + VM 逆向几何约束）：CIE Lab K-Means++ 调色板 + 抗锯齿混色剔除（`pruneBlendColors` / `blendOwner`）+ 预乘 Alpha 超采样 + 交汇点切分共享边界图（`BoundaryGraph`）+ 50% 等值线亚像素反解（`Snapper`）+ 直臂求交锐角还原 + Taubin 无收缩平滑 + Clean-Lines 与 Schneider C1 三次贝塞尔拟合；
-  - 接入 Tab 1 默认引擎「精绘 亚像素」（保留 VTracer / Potrace / ImageTracer），显著削减节点数、消除灰边毛刺与碎色块；
-  - 升级 Tab 5「图标生成」支持**严格 1:1 纯矢量 SVG 导出**（源为 SVG 时直接 1:1 重封装；源为位图时经 `precision-engine.js` 去底矢量化 + 1:1 构图/圆角/底板封装，绝不用 `<image>` 假矢量）。
-- **`v9.4` – `v9.5` 几何图元增强与多图盲测调优**：
-  - 视实测反馈补充精确正圆/圆弧识别、L1 转角能量微调与自动图像分类阈值调优。
+- **`v9.3` 亚像素精绘引擎首发上线 + 图标 1:1 SVG 导出**（已完成）：
+  - 落地 `precision-engine.js` 与 Tab 1 默认引擎切换；Tab 5「图标生成」新增严格 `1:1` 纯矢量 SVG 导出。
+- **`v9.4` 精绘引擎二阶升级 + 纯 JS Web Worker**（已完成）：
+  - 细带抗锯齿混色彻底清除（`3×3` 实心核保护）、Potts/MRF 软边界空间正则、全局 T/Y 交汇点亚像素松弛、VM 风格 L1 转角平滑 + 死区 IRLS、旋转椭圆 4 段精准拟合、拟合后相邻贝塞尔合段与纯 JS Web Worker（`precision-worker.js`）后台化。
+- **`v9.5` 可视化调色板微调 + 图标生成套件升级**（已完成）：
+  - Tab 1 新增紧凑可视化调色板条（即时改品牌色、一键去任意彩色背景、移除碎色并归并、一键重置）；
+  - Tab 5 新增 `PNG / SVG 矢量 / 线框节点` 实时预览切换、Apple/Figma 连续曲率超椭圆（Squircle）与零依赖全套图标包（ZIP：`SVG + ICO + 16–1024 PNG + manifest-icons.json`）。
 
 ### Phase 3 · `v9.6`+：盲测调优与细节打磨
 

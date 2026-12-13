@@ -309,11 +309,14 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
     'modeTabs', 'matteModeTabs', 'optModeTabs', 'iconModeTabs',
     'iconBgMode', 'iconFitMode', 'emptyDrop1', 'emptyDrop5', 'pick1Btn', 'pick5Btn',
     'demo1Color', 'demo1Line', 'demo5', 'fromR2v5', 'import1', 'import5',
-    'dl5Svg', 'dl5', 'dl5Ico', 'iconPreviewBar', 'foldAdv', 'inspectBar',
+    'dl5Svg', 'dl5', 'dl5Ico', 'dl5Zip', 'iconPreviewBar', 'iconViewSeg',
+    'paletteBar', 'foldAdv', 'inspectBar',
     'viewSeg', 'zoomOut', 'zoomReset', 'zoomIn', 'zoomFit', 'noticeBar'
   ]) {
     ok(html.includes(`id="${id}"`), `#${id} 存在`);
   }
+  ok(html.includes('data-shape="squircle"'), '图标生成圆角预设包含 Apple/Figma 超椭圆');
+  ok(fs.existsSync(path.join(root, 'precision-worker.js')), '纯 JS 精绘 Worker precision-worker.js 存在');
   ok(html.includes('data-engine="precision"'), '引擎切换栏包含精绘亚像素引擎');
   ok(/engine:\s*'precision'/.test(src), 'Tab 1 默认引擎已切换为 precision 亚像素精绘');
   ok(/class="stage-head"[\s\S]{0,650}id="dl5Svg"/.test(html), '#dl5Svg 已置于图标生成 .stage-head');

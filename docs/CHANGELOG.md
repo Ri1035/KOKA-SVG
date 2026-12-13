@@ -4,6 +4,21 @@
 > （例：第 10 版 = `v1.0`，第 20 版 = `v2.0`，第 43 版 = `v4.3`）；**不出现三段式版本号**。
 > 2026-10-08 已按此规则对全部历史条目统一重编号。
 
+## [9.5] - 2026-12-13
+
+### 可视化调色板微调 + 图标生成 SVG/线框实时预览、Apple 超椭圆（Squircle）与一键全套图标包（ZIP）
+
+完成 [`PLAN_V94_V95.md`](./PLAN_V94_V95.md) 第二阶段生产力交互升级，全程保持桌面 `100dvh` 零外层滚动与零外部依赖：
+
+- **Tab 1 可视化调色板微调条（`#paletteBar`）**：
+  - 精绘转换完成后在舞台底部紧凑呈现提取出的主色圆点条，不挤占预览画布。
+  - 点击任意色块弹出轻量浮层：支持 **即时修改品牌十六进制色（取色器秒级更新，不丢几何）**、**一键设为透明背景（轻松去除任意非白彩色底板，可随时恢复显示）**、**移除碎色并归入邻近主色（触发精绘重新贴合边界）**，并支持一键「重置色板」。
+- **Tab 5「图标生成」三大升级（[`icon-studio.js`](../icon-studio.js) + `app.js`）**：
+  - **舞台实时预览模式切换（`#iconViewSeg`：`PNG` / `SVG 矢量` / `线框节点`）**：无论是位图还是 SVG 输入，均可直接在舞台切换检视实际将要导出的 `1:1` 真矢量 SVG 与线框锚点密度，告别盲下。
+  - **Apple / Figma 连续曲率超椭圆（Squircle）**：在圆角预设新增「超椭圆」，实现 `G2` 曲率平滑入肩 + 中心圆弧 + 对称出肩的 12 段纯三次贝塞尔路径（`buildSquircleSvgPath`，`cornerSmoothing = 0.6`），同时驱动 Canvas PNG/ICO 渲染（`Path2D`）与 SVG `<clipPath>`，两者像素级严格一致。
+  - **一键导出软件图标全套包（`#dl5Zip`「全套 ZIP」）**：零依赖纯 JS 标准 PKZIP Store 封装（`buildZipBytes`，完整 CRC-32 与 UTF-8 文件名支持），一键打包 `${name}.svg`（1:1 纯矢量）+ `favicon.ico`（16–256 多帧）+ `png/` 全套 9 档尺寸（`16/32/48/64/128/192/256/512/1024 px`）+ 标准 `manifest-icons.json`。
+- **单测与契约扩充**：`scripts/verify-icon-studio.mjs` 新增超椭圆 12 段贝塞尔、SVG 超椭圆 clipPath、`manifest-icons.json` 与 PKZIP 二进制头/目录/尾标完整性校验；`scripts/check-presets.cjs` 同步校验 `#paletteBar` / `#iconViewSeg` / `#dl5Zip` / `precision-worker.js`。
+
 ## [9.4] - 2026-12-13
 
 ### 精绘引擎二阶升级（细带混色清零 · MRF 正则 · T/Y 交汇松弛 · L1 转角平滑 · 椭圆还原 · 曲线合段）+ 纯 JS Web Worker

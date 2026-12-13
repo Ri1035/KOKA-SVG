@@ -720,6 +720,50 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
 .stat .v{font-size:15px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat .v small{font-size:11.5px;font-weight:600;color:var(--text-3);margin-left:4px}
 
+/* v9.5 可视化调色板条（紧凑单行，不撑破桌面 100dvh） */
+.palette-bar{
+  flex:none;position:relative;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  margin:0 14px 8px;padding:6px 12px;
+  border-radius:var(--r-lg);background:var(--surface-2);box-shadow:var(--clay-pressed);
+}
+.palette-lbl{font-size:11.5px;font-weight:700;color:var(--text-3);white-space:nowrap;flex:none}
+.palette-swatches{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1;min-width:0}
+.pal-dot{
+  position:relative;width:22px;height:22px;border-radius:50%;padding:0;cursor:pointer;
+  border:2px solid var(--surface);box-shadow:var(--clay-1);flex:none;
+  transition:transform .14s,box-shadow .14s;
+}
+.pal-dot:hover{transform:scale(1.14);z-index:2}
+.pal-dot.on{box-shadow:0 0 0 2.5px var(--c-violet-d),var(--clay-1);transform:scale(1.14);z-index:2}
+.pal-dot.trans{
+  background-image:linear-gradient(45deg,#ccc 25%,transparent 25%),linear-gradient(-45deg,#ccc 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#ccc 75%),linear-gradient(-45deg,transparent 75%,#ccc 75%) !important;
+  background-size:8px 8px;background-position:0 0,0 4px,4px -4px,-4px 0;
+  opacity:.75;
+}
+.pal-dot.trans::after{
+  content:"";position:absolute;inset:2px;border-radius:50%;
+  background:linear-gradient(-45deg,transparent 43%,#dc2626 45%,#dc2626 55%,transparent 57%);
+}
+.pal-actions{display:flex;align-items:center;gap:6px;flex:none}
+.pal-reset{
+  border:0;background:var(--surface);color:var(--text-2);cursor:pointer;
+  font-size:11px;font-weight:700;padding:4px 9px;border-radius:var(--r-pill);box-shadow:var(--clay-1);
+}
+.pal-reset:hover{color:var(--text)}
+.pal-pop{
+  position:absolute;left:12px;bottom:calc(100% + 8px);z-index:30;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:calc(100% - 24px);
+  padding:8px 11px;border-radius:var(--r-lg);
+  background:var(--surface);box-shadow:var(--clay-3);border:1px solid var(--line);
+}
+.pal-pop .pal-hex{font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);min-width:60px}
+.pal-pop input[type=color]{width:26px;height:24px;border:0;padding:0;background:transparent;cursor:pointer;border-radius:6px}
+.pal-pop select{font-size:11.5px;padding:4px 22px 4px 8px;min-width:96px;max-width:140px}
+.pal-pop .btn.xs{padding:4px 9px;font-size:11.5px}
+.icon-bar-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.icon-bar-div{width:1px;height:16px;background:var(--line);flex:none}
+
 .empty{
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
   color:var(--text-2);font-size:13px;font-weight:600;padding:52px 20px;text-align:center;flex:1;
@@ -1144,6 +1188,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             </div>
           </div>
         </div>
+        <div class="palette-bar hidden" id="paletteBar" role="region" aria-label="调色板微调"></div>
         <div class="stats hidden" id="stats1"></div>
       </div>
     </div>
@@ -1515,9 +1560,10 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             </div>
 
             <div class="seg" id="iRadiusPreset" style="margin:6px 0 10px">
-              <button data-r="0" class="on" type="button">直角 0%</button>
-              <button data-r="22" type="button">圆角 22%</button>
-              <button data-r="50" type="button">正圆 50%</button>
+              <button data-r="0" data-shape="round" class="on" type="button">直角</button>
+              <button data-r="22" data-shape="squircle" type="button" title="Apple iOS / macOS 连续曲率超椭圆">超椭圆</button>
+              <button data-r="22" data-shape="round" type="button">圆角</button>
+              <button data-r="50" data-shape="round" type="button">正圆</button>
             </div>
             <div class="row">
               <label for="iRadius">圆角比例</label>
@@ -1553,17 +1599,26 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
           <div class="btnrow">
             <button class="btn ghost sm hidden" id="import5" type="button">换图</button>
             <button class="btn sm" id="run5" type="button" disabled>生成图标</button>
-            <button class="btn ghost sm hidden" id="dl5Svg" type="button" disabled>下载 SVG</button>
-            <button class="btn ghost sm hidden" id="dl5" type="button" disabled>下载 PNG</button>
-            <button class="btn ghost sm hidden" id="dl5Ico" type="button" disabled>下载 ICO</button>
+            <button class="btn ghost sm hidden" id="dl5Svg" type="button" disabled title="下载严格 1:1 纯矢量 SVG">下载 SVG</button>
+            <button class="btn ghost sm hidden" id="dl5" type="button" disabled title="下载当前尺寸 1:1 PNG">下载 PNG</button>
+            <button class="btn ghost sm hidden" id="dl5Ico" type="button" disabled title="下载 Windows 多帧 ICO">ICO</button>
+            <button class="btn ghost sm hidden" id="dl5Zip" type="button" disabled title="一键打包 SVG + ICO + 全套 PNG + manifest.json">全套 ZIP</button>
           </div>
         </div>
 
         <div class="inspect-bar hidden" id="iconPreviewBar">
-          <div class="inspect-seg" id="iconBackdropSeg" role="group" aria-label="预览底色">
-            <button type="button" data-bg="checker" class="on">透明棋盘格</button>
-            <button type="button" data-bg="light">浅色桌面</button>
-            <button type="button" data-bg="dark">深色桌面</button>
+          <div class="icon-bar-left">
+            <div class="inspect-seg" id="iconViewSeg" role="group" aria-label="图标预览模式">
+              <button type="button" data-iview="png" class="on">PNG</button>
+              <button type="button" data-iview="svg">SVG 矢量</button>
+              <button type="button" data-iview="wire">线框节点</button>
+            </div>
+            <span class="icon-bar-div"></span>
+            <div class="inspect-seg" id="iconBackdropSeg" role="group" aria-label="预览底色">
+              <button type="button" data-bg="checker" class="on">棋盘格</button>
+              <button type="button" data-bg="light">浅色</button>
+              <button type="button" data-bg="dark">深色</button>
+            </div>
           </div>
           <span class="hint" id="iconSizeBadge">512 × 512 px</span>
         </div>

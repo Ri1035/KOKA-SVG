@@ -7,7 +7,7 @@ import { mergeSameColorPaths, restoreLostDetails, snapAdjacentBoundaries, unifyE
 import { snapFillColors, dropBackgroundLayer, addStrokeCompensation } from './svg-enhance.js';
 import { preprocess, countColors } from './preprocess.js';
 import { vectorizePrecision } from './precision-engine.js';
-import { ICO_SIZES, rgbArrToHex, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob, buildSquareSvg } from './icon-studio.js';
+import { ICO_SIZES, ZIP_PNG_SIZES, rgbArrToHex, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob, buildSquareSvg, buildZipBlob, buildIconManifestJson } from './icon-studio.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -931,10 +931,148 @@ const ADV = {
 const S1 = {
   imageData: null, file: null, srcUrl: '', outUrl: '', svgUrl: '', wireUrl: '',
   engine: 'precision', preset: 'balanced', template: 'daily',
-  svg: '', outBlob: null, outName: '', w: 0, h: 0,
+  svg: '', rawSvgBeforeRemap: '', outBlob: null, outName: '', w: 0, h: 0,
   lastKey: '', lastResult: null,
+  palette: [], customPalette: null, transparentColors: [], colorRemap: {}, palEditIdx: -1,
   viewMode: 'side', zoom: 1, panX: 0, panY: 0, splitPos: 0.5
 };
+
+function rgbKey(rgb) {
+  return rgbArrToHex(rgb).toLowerCase();
+}
+
+function isRgbTransparent(rgb) {
+  return S1.transparentColors.some(tc =>
+    Math.abs(tc[0] - rgb[0]) <= 6 && Math.abs(tc[1] - rgb[1]) <= 6 && Math.abs(tc[2] - rgb[2]) <= 6
+  );
+}
+
+function applySvgColorRemap(svgText, remap) {
+  const entries = Object.entries(remap || {});
+  if (!entries.length) return svgText;
+  let out = svgText;
+  for (const [fromHex, toHex] of entries) {
+    if (!fromHex || !toHex || fromHex.toLowerCase() === toHex.toLowerCase()) continue;
+    const esc = fromHex.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(fill|stroke)=["']${esc}["']`, 'gi');
+    out = out.replace(re, `$1="${toHex.toLowerCase()}"`);
+  }
+  return out;
+}
+
+function renderPaletteBar() {
+  const bar = $('#paletteBar');
+  if (!bar) return;
+  if (S1.engine !== 'precision' || !S1.svg || !S1.palette.length) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  const hasCustom = !!(S1.customPalette || S1.transparentColors.length || Object.keys(S1.colorRemap).length);
+  const activeCount = S1.palette.filter(c => !isRgbTransparent(c)).length;
+
+  const dotsHtml = S1.palette.map((rgb, idx) => {
+    const baseHex = rgbKey(rgb);
+    const shownHex = (S1.colorRemap[baseHex] || baseHex).toUpperCase();
+    const isTrans = isRgbTransparent(rgb);
+    const on = idx === S1.palEditIdx;
+    return `<button type="button" class="pal-dot${on ? ' on' : ''}${isTrans ? ' trans' : ''}" data-pidx="${idx}" style="background:${shownHex}" title="${shownHex}${isTrans ? '（已设为透明）' : ' · 点击改色 / 合并 / 设透明'}"></button>`;
+  }).join('');
+
+  let popHtml = '';
+  if (S1.palEditIdx >= 0 && S1.palEditIdx < S1.palette.length) {
+    const rgb = S1.palette[S1.palEditIdx];
+    const baseHex = rgbKey(rgb);
+    const shownHex = (S1.colorRemap[baseHex] || baseHex).toLowerCase();
+    const isTrans = isRgbTransparent(rgb);
+    const canRemove = S1.palette.filter(c => !isRgbTransparent(c)).length > 2;
+    popHtml = `
+      <div class="pal-pop" id="palPop">
+        <input type="color" id="palPick" value="${shownHex}" title="修改该色块颜色（品牌色）">
+        <span class="pal-hex" id="palHexLbl">${shownHex.toUpperCase()}</span>
+        <button type="button" class="btn ghost xs" id="palToggleTrans">${isTrans ? '恢复显示' : '设为透明'}</button>
+        ${canRemove && !isTrans ? '<button type="button" class="btn ghost xs" id="palMergeBtn" title="从调色板移除该色并归入邻近主色">移除并归并</button>' : ''}
+        <button type="button" class="btn ghost xs" id="palClosePop" title="关闭">×</button>
+      </div>`;
+  }
+
+  bar.classList.remove('hidden');
+  bar.innerHTML = `
+    <span class="palette-lbl">色板 ${activeCount} 色${hasCustom ? ' · 已微调' : ''}</span>
+    <div class="palette-swatches">${dotsHtml}</div>
+    <div class="pal-actions">
+      ${hasCustom ? '<button type="button" class="pal-reset" id="palResetBtn">重置色板</button>' : ''}
+    </div>
+    ${popHtml}
+  `;
+}
+
+if ($('#paletteBar')) {
+  $('#paletteBar').addEventListener('click', e => {
+    const dot = e.target.closest('.pal-dot');
+    if (dot) {
+      const idx = parseInt(dot.dataset.pidx, 10);
+      S1.palEditIdx = (S1.palEditIdx === idx) ? -1 : idx;
+      renderPaletteBar();
+      return;
+    }
+    if (e.target.closest('#palClosePop')) {
+      S1.palEditIdx = -1;
+      renderPaletteBar();
+      return;
+    }
+    if (e.target.closest('#palResetBtn')) {
+      S1.customPalette = null;
+      S1.transparentColors = [];
+      S1.colorRemap = {};
+      S1.palEditIdx = -1;
+      S1.lastKey = '';
+      runVectorize(true);
+      return;
+    }
+    if (e.target.closest('#palToggleTrans') && S1.palEditIdx >= 0) {
+      const rgb = S1.palette[S1.palEditIdx];
+      if (!rgb) return;
+      if (isRgbTransparent(rgb)) {
+        S1.transparentColors = S1.transparentColors.filter(tc =>
+          !(Math.abs(tc[0] - rgb[0]) <= 6 && Math.abs(tc[1] - rgb[1]) <= 6 && Math.abs(tc[2] - rgb[2]) <= 6)
+        );
+      } else {
+        S1.transparentColors.push([...rgb]);
+      }
+      S1.palEditIdx = -1;
+      S1.lastKey = '';
+      runVectorize(true);
+      return;
+    }
+    if (e.target.closest('#palMergeBtn') && S1.palEditIdx >= 0) {
+      if (S1.palette.length <= 2) {
+        showNotice('至少保留 2 种颜色才可合并', 'info');
+        return;
+      }
+      const nextPal = S1.palette.filter((_, j) => j !== S1.palEditIdx).map(c => [...c]);
+      S1.customPalette = nextPal;
+      S1.palEditIdx = -1;
+      S1.lastKey = '';
+      runVectorize(true);
+    }
+  });
+  $('#paletteBar').addEventListener('input', e => {
+    if (e.target && e.target.id === 'palPick' && S1.palEditIdx >= 0 && S1.rawSvgBeforeRemap) {
+      const rgb = S1.palette[S1.palEditIdx];
+      if (!rgb) return;
+      const baseHex = rgbKey(rgb);
+      const nextHex = e.target.value.toLowerCase();
+      S1.colorRemap[baseHex] = nextHex;
+      const lbl = $('#palHexLbl');
+      if (lbl) lbl.textContent = nextHex.toUpperCase();
+      const dot = $(`#paletteBar .pal-dot[data-pidx="${S1.palEditIdx}"]`);
+      if (dot) dot.style.background = nextHex;
+      const updated = applySvgColorRemap(S1.rawSvgBeforeRemap, S1.colorRemap);
+      showVectorResult(updated, 0, S1.lastKey);
+    }
+  });
+}
 
 function renderPresets() {
   const host = $('#presets');
@@ -1161,6 +1299,7 @@ function buildWireframeSvg(svgText) {
     }
     const anchors = [];
     doc.querySelectorAll('path,rect,circle,ellipse,polygon,polyline,line').forEach(el => {
+      if (el.closest('defs, clipPath, mask')) return;
       el.setAttribute('fill', 'rgba(139, 111, 240, 0.06)');
       el.setAttribute('stroke', '#6D28D9');
       el.setAttribute('stroke-width', '1.15');
@@ -1401,6 +1540,8 @@ async function runVectorize(force) {
     const key = JSON.stringify({
       e: S1.engine, o: options, s: wantSvgo,
       p: preOpts, q: post1,
+      cp: isPrecision ? S1.customPalette : null,
+      tc: isPrecision ? S1.transparentColors : null,
       w: S1.w, h: S1.h, f: S1.file && S1.file.name
     });
 
@@ -1455,7 +1596,9 @@ async function runVectorize(force) {
         returnMeta: true,
         options: {
           ...options,
-          dropWhiteBg: post1.dropBg,
+          palette: S1.customPalette && S1.customPalette.length ? S1.customPalette : undefined,
+          transparentColors: S1.transparentColors.length ? S1.transparentColors : undefined,
+          dropWhiteBg: S1.transparentColors.length ? false : post1.dropBg,
           strokeComp: post1.strokeComp,
           onProgress: (p, label) => prog.stage(22 + Math.round(p * 0.64), label)
         }
@@ -1620,7 +1763,24 @@ async function runVectorize(force) {
       svgText = ensureSvgSize(svgText, pw, ph);
     }
     const ms = performance.now() - t0;
+    S1.rawSvgBeforeRemap = svgText;
+    if (isPrecision && precMeta && Array.isArray(precMeta.palette)) {
+      // 保留本次提取色板 + 用户手动标透明的背景色，方便随时点击恢复显示
+      const merged = precMeta.palette.map(c => [...c]);
+      for (const tc of S1.transparentColors) {
+        if (!merged.some(c => Math.abs(c[0] - tc[0]) <= 6 && Math.abs(c[1] - tc[1]) <= 6 && Math.abs(c[2] - tc[2]) <= 6)) {
+          merged.push([...tc]);
+        }
+      }
+      S1.palette = merged;
+      if (Object.keys(S1.colorRemap).length) {
+        svgText = applySvgColorRemap(svgText, S1.colorRemap);
+      }
+    } else {
+      S1.palette = [];
+    }
     showVectorResult(svgText, ms, key);
+    renderPaletteBar();
     {
       const parts = [];
       if (isPrecision && precMeta) parts.push(`精绘 · ${precMeta.colors} 色`);
@@ -1692,8 +1852,10 @@ const EMPTY_STAGE_ARGS = {
 function clearS1() {
   revoke(S1.srcUrl); revoke(S1.svgUrl); revoke(S1.wireUrl);
   S1.imageData = null; S1.file = null; S1.srcUrl = ''; S1.svgUrl = ''; S1.wireUrl = '';
-  S1.svg = ''; S1.outBlob = null; S1.lastKey = '';
+  S1.svg = ''; S1.rawSvgBeforeRemap = ''; S1.outBlob = null; S1.lastKey = '';
+  S1.palette = []; S1.customPalette = null; S1.transparentColors = []; S1.colorRemap = {}; S1.palEditIdx = -1;
   S1.viewMode = 'side'; S1.zoom = 1; S1.panX = 0; S1.panY = 0; S1.splitPos = 0.5;
+  renderPaletteBar();
   PROG[1].reset();
   $('#file1').innerHTML = '';
   $('#run1').disabled = true;
@@ -1719,7 +1881,10 @@ const onFile1 = async file => {
     S1.file = file;
     S1.outName = stripExt(file.name) + '.svg';
     S1.lastKey = '';
+    S1.palette = []; S1.customPalette = null; S1.transparentColors = []; S1.colorRemap = {}; S1.palEditIdx = -1;
+    S1.rawSvgBeforeRemap = '';
     S1.zoom = 1; S1.panX = 0; S1.panY = 0;
+    renderPaletteBar();
     if (S1.viewMode !== 'side') S1.viewMode = 'side';
     revoke(S1.srcUrl); revoke(S1.svgUrl); revoke(S1.wireUrl);
     S1.svgUrl = ''; S1.wireUrl = ''; S1.svg = ''; S1.outBlob = null;
@@ -3009,9 +3174,11 @@ const S5 = {
   file: null, isSvg: false, svgText: '', svgRenderW: 0,
   imageData: null, w: 0, h: 0,
   bgMode: 'remove', fitMode: 'crop', backdrop: 'checker',
+  cornerShape: 'round', viewMode: 'png',
   prepared: null, prepKey: '',
   outBlob: null, outUrl: '', miniUrls: [], outSize: 512,
-  icoBlob: null, outSvgText: '', outSvgKey: ''
+  icoBlob: null, outSvgText: '', outSvgKey: '',
+  svgPreviewUrl: '', wirePreviewUrl: ''
 };
 
 const ICON_MINI_SIZES = [64, 48, 32, 16];
@@ -3041,6 +3208,8 @@ function collectIconOpts() {
     size: getIconTargetSize(),
     plateBg,
     radiusPct: parseInt($('#iRadius').value, 10) || 0,
+    cornerShape: S5.cornerShape || 'round',
+    cornerSmoothing: 0.6,
     tolerance: parseInt($('#iTol').value, 10) || 0,
     softness: parseInt($('#iSoft').value, 10) || 0,
     erode: parseInt($('#iErode').value, 10) || 0,
@@ -3055,6 +3224,10 @@ function collectIconOpts() {
 function revokeIconUrls() {
   revoke(S5.outUrl);
   S5.outUrl = '';
+  revoke(S5.svgPreviewUrl);
+  S5.svgPreviewUrl = '';
+  revoke(S5.wirePreviewUrl);
+  S5.wirePreviewUrl = '';
   S5.miniUrls.forEach(revoke);
   S5.miniUrls = [];
 }
@@ -3063,16 +3236,19 @@ function clearS5() {
   revokeIconUrls();
   S5.file = null; S5.isSvg = false; S5.svgText = ''; S5.svgRenderW = 0;
   S5.imageData = null; S5.w = 0; S5.h = 0;
+  S5.viewMode = 'png';
   S5.prepared = null; S5.prepKey = ''; S5.outBlob = null; S5.icoBlob = null;
   S5.outSvgText = ''; S5.outSvgKey = '';
   PROG[5].reset();
   $('#file5').innerHTML = '';
   $('#run5').disabled = true;
   $('#run5').textContent = '生成图标';
-  setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico'], false);
+  setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico', '#dl5Zip'], false);
   $('#dl5Svg').disabled = true;
   $('#dl5').disabled = true;
   $('#dl5Ico').disabled = true;
+  $('#dl5Zip').disabled = true;
+  $$('#iconViewSeg button').forEach(b => b.classList.toggle('on', b.dataset.iview === 'png'));
   $('#iconPreviewBar').classList.add('hidden');
   $('#stats5').classList.add('hidden');
   $('#hint5').textContent = '等待导入图片或 SVG';
@@ -3221,6 +3397,7 @@ async function generateIcon() {
     $('#dl5Svg').disabled = false;
     $('#dl5').disabled = false;
     $('#dl5Ico').disabled = false;
+    $('#dl5Zip').disabled = false;
     $('#iconPreviewBar').classList.remove('hidden');
 
     setStats('stats5', [
@@ -3231,6 +3408,9 @@ async function generateIcon() {
     ]).classList.remove('hidden');
 
     prog.done('完成 · ' + Math.round(ms) + 'ms');
+    if (S5.viewMode !== 'png') {
+      applyIconMainView().catch(e => console.warn('图标 SVG 实时预览更新失败', e));
+    }
   } catch (err) {
     console.error(err);
     prog.fail('生成失败');
@@ -3271,10 +3451,11 @@ async function loadIconFile(file) {
     S5.file = file;
     fileTag($('#file5'), file, clearS5);
     $('#run5').disabled = false;
-    setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico'], true);
+    setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico', '#dl5Zip'], true);
     $('#dl5Svg').disabled = true;
     $('#dl5').disabled = true;
     $('#dl5Ico').disabled = true;
+    $('#dl5Zip').disabled = true;
     await generateIcon();
   } catch (err) {
     showNotice('无法读取图标源图：' + (err && err.message ? err.message : err), 'err');
@@ -3348,6 +3529,110 @@ $('#iconFitMode').addEventListener('click', e => {
   scheduleIconRefresh();
 });
 
+function syncRadiusPresetButtons() {
+  const curR = $('#iRadius') ? $('#iRadius').value : '0';
+  const curShape = S5.cornerShape || 'round';
+  $$('#iRadiusPreset button').forEach(b => {
+    const match = b.dataset.r === curR && (curR === '0' || curR === '50' || (b.dataset.shape || 'round') === curShape);
+    b.classList.toggle('on', match);
+  });
+}
+
+/** 统一按需生成并缓存 1:1 真矢量 SVG（及其预览 / 线框 Blob URL），供实时预览、下载 SVG 与全套 ZIP 复用 */
+async function ensureIconSvg(opts) {
+  if (!S5.prepared) throw new Error('尚未载入图标素材');
+  const svgKey = JSON.stringify({
+    prepKey: S5.prepKey,
+    fitMode: opts.fitMode,
+    paddingPct: opts.paddingPct,
+    size: opts.size,
+    plateBg: opts.plateBg,
+    radiusPct: opts.radiusPct,
+    cornerShape: opts.cornerShape,
+    bgMode: opts.bgMode
+  });
+  if (S5.outSvgText && S5.outSvgKey === svgKey) return S5.outSvgText;
+
+  const wd = S5.prepared.workData;
+  let rawSvg;
+  const refW = wd.width, refH = wd.height;
+  if (S5.isSvg && S5.svgText) {
+    rawSvg = S5.svgText;
+    if (opts.bgMode === 'remove') {
+      try {
+        const bg = dropBackgroundLayer(rawSvg, { minChannel: 244, minNodes: 4 });
+        if (bg.dropped) rawSvg = bg.svg;
+      } catch {}
+    }
+  } else {
+    const vec = await runPrecisionInWorker(wd.data, wd.width, wd.height, {
+      kind: 'art_blended',
+      quality: 'medium',
+      layout: 'cutout',
+      groupByColor: true,
+      strokeComp: true,
+      cleanLines: true,
+      fitCircles: true,
+      dropWhiteBg: false
+    });
+    rawSvg = vec.svg;
+  }
+  const framed = buildSquareSvg(rawSvg, refW, refH, S5.prepared.bounds, {
+    ...opts,
+    borderColor: S5.prepared.borderColor
+  });
+  let svgText = framed.svg;
+  try {
+    svgText = await svgoOptimize(svgText, {
+      multipass: true,
+      floatPrecision: 2,
+      plugins: [{ name: 'preset-default', params: { overrides: { removeViewBox: false, cleanupIds: false } } }]
+    });
+  } catch (e) {
+    console.warn('图标 SVG 压缩跳过', e);
+  }
+  S5.outSvgText = svgText;
+  S5.outSvgKey = svgKey;
+  S5.svgPreviewUrl = makeUrl(S5.svgPreviewUrl, svgText, 'image/svg+xml');
+  S5.wirePreviewUrl = makeUrl(S5.wirePreviewUrl, buildWireframeSvg(svgText), 'image/svg+xml');
+  return svgText;
+}
+
+async function applyIconMainView() {
+  const img = $('#stage5 .icon-main-box img');
+  if (!img || !S5.prepared) return;
+  const opts = collectIconOpts();
+  if (S5.viewMode === 'png') {
+    if (S5.outUrl) img.src = S5.outUrl;
+    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG / SVG / ICO`;
+    return;
+  }
+  $('#iconSizeBadge').textContent = '后台生成 1:1 矢量预览…';
+  try {
+    const svgText = await ensureIconSvg(opts);
+    const bytes = new Blob([svgText]).size;
+    const paths = (svgText.match(/<path\b/gi) || []).length;
+    const nodes = (svgText.match(/[MmLlCcSsQqTtAaZz]/g) || []).length;
+    img.src = S5.viewMode === 'wire' ? S5.wirePreviewUrl : S5.svgPreviewUrl;
+    const label = S5.viewMode === 'wire' ? '1:1 线框节点' : '1:1 真矢量 SVG';
+    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} · ${label}（${fmtBytes(bytes)} · ${paths} 路径 · ${nodes} 节点）`;
+  } catch (err) {
+    console.error(err);
+    showNotice('图标矢量预览生成失败：' + (err && err.message ? err.message : err), 'err');
+    S5.viewMode = 'png';
+    $$('#iconViewSeg button').forEach(b => b.classList.toggle('on', b.dataset.iview === 'png'));
+    if (S5.outUrl) img.src = S5.outUrl;
+  }
+}
+
+$('#iconViewSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-iview]');
+  if (!b) return;
+  S5.viewMode = b.dataset.iview;
+  $$('#iconViewSeg button').forEach(x => x.classList.toggle('on', x === b));
+  applyIconMainView();
+});
+
 $('#iconBackdropSeg').addEventListener('click', e => {
   const b = e.target.closest('button[data-bg]');
   if (!b) return;
@@ -3364,9 +3649,7 @@ $('#iconBackdropSeg').addEventListener('click', e => {
     if (!el || !o) return;
     const sync = () => {
       o.textContent = el.value + unit;
-      if (id === 'iRadius') {
-        $$('#iRadiusPreset button').forEach(b => b.classList.toggle('on', b.dataset.r === el.value));
-      }
+      if (id === 'iRadius') syncRadiusPresetButtons();
     };
     el.addEventListener('input', () => { sync(); scheduleIconRefresh(); });
     sync();
@@ -3375,6 +3658,7 @@ $('#iconBackdropSeg').addEventListener('click', e => {
 $('#iRadiusPreset').addEventListener('click', e => {
   const b = e.target.closest('button[data-r]');
   if (!b) return;
+  S5.cornerShape = b.dataset.shape || 'round';
   $('#iRadius').value = b.dataset.r;
   $('#iRadius').dispatchEvent(new Event('input'));
 });
@@ -3396,6 +3680,7 @@ $('#iForceMatte').addEventListener('change', scheduleIconRefresh);
 $('#iReset').addEventListener('click', () => {
   S5.bgMode = 'remove';
   S5.fitMode = 'crop';
+  S5.cornerShape = 'round';
   $$('#iconBgMode button').forEach(b => b.classList.toggle('on', b.dataset.val === 'remove'));
   $$('#iconFitMode button').forEach(b => b.classList.toggle('on', b.dataset.val === 'crop'));
   $('#iconMatteOpts').classList.remove('hidden');
@@ -3422,59 +3707,7 @@ $('#dl5Svg').addEventListener('click', async () => {
   try {
     hideNotice();
     const opts = collectIconOpts();
-    const svgKey = JSON.stringify({
-      prepKey: S5.prepKey,
-      fitMode: opts.fitMode,
-      paddingPct: opts.paddingPct,
-      size: opts.size,
-      plateBg: opts.plateBg,
-      radiusPct: opts.radiusPct,
-      bgMode: opts.bgMode
-    });
-    let svgText = S5.outSvgText;
-    if (!svgText || S5.outSvgKey !== svgKey) {
-      const wd = S5.prepared.workData;
-      let rawSvg;
-      let refW = wd.width, refH = wd.height;
-      if (S5.isSvg && S5.svgText) {
-        rawSvg = S5.svgText;
-        if (opts.bgMode === 'remove') {
-          try {
-            const bg = dropBackgroundLayer(rawSvg, { minChannel: 244, minNodes: 4 });
-            if (bg.dropped) rawSvg = bg.svg;
-          } catch {}
-        }
-      } else {
-        // 位图输入：通过后台纯 JS Worker 跑自研亚像素精绘引擎，生成高精低节点真矢量 1:1 SVG
-        const vec = await runPrecisionInWorker(wd.data, wd.width, wd.height, {
-          kind: 'art_blended',
-          quality: 'medium',
-          layout: 'cutout',
-          groupByColor: true,
-          strokeComp: true,
-          cleanLines: true,
-          fitCircles: true,
-          dropWhiteBg: false
-        });
-        rawSvg = vec.svg;
-      }
-      const framed = buildSquareSvg(rawSvg, refW, refH, S5.prepared.bounds, {
-        ...opts,
-        borderColor: S5.prepared.borderColor
-      });
-      svgText = framed.svg;
-      try {
-        svgText = await svgoOptimize(svgText, {
-          multipass: true,
-          floatPrecision: 2,
-          plugins: [{ name: 'preset-default', params: { overrides: { removeViewBox: false, cleanupIds: false } } }]
-        });
-      } catch (e) {
-        console.warn('图标 SVG 压缩跳过', e);
-      }
-      S5.outSvgText = svgText;
-      S5.outSvgKey = svgKey;
-    }
+    const svgText = await ensureIconSvg(opts);
     const base = S5.file ? stripExt(S5.file.name) : 'icon';
     const blob = new Blob([svgText], { type: 'image/svg+xml' });
     const paths = (svgText.match(/<path\b/gi) || []).length;
@@ -3512,6 +3745,44 @@ $('#dl5Ico').addEventListener('click', async () => {
     download(icoBlob, `${base}.ico`);
   } catch (err) {
     showNotice('ICO 打包失败：' + (err && err.message ? err.message : err), 'err');
+  } finally {
+    restore();
+  }
+});
+
+$('#dl5Zip').addEventListener('click', async () => {
+  if (!S5.prepared) return;
+  const btn = $('#dl5Zip');
+  const restore = busy(btn, '打包全套…');
+  try {
+    hideNotice();
+    const opts = collectIconOpts();
+    const base = (S5.file ? stripExt(S5.file.name) : 'icon').replace(/[^\w\-\u4e00-\u9fa5]/g, '_') || 'icon';
+    const svgText = await ensureIconSvg(opts);
+    const entries = [{ name: `${base}.svg`, bytes: svgText }];
+
+    const icoSet = new Set(ICO_SIZES);
+    const icoFrames = [];
+    for (const sz of ZIP_PNG_SIZES) {
+      const { canvas } = renderSquareIconFromPrepared(S5.prepared, sz, opts);
+      const blob = await canvasToBlob(canvas, 'image/png');
+      if (!blob) continue;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      entries.push({ name: `png/${base}-${sz}x${sz}.png`, bytes });
+      if (icoSet.has(sz)) icoFrames.push({ size: sz, bytes });
+    }
+    if (icoFrames.length) {
+      const icoBlob = buildIcoBlob(icoFrames);
+      entries.push({ name: 'favicon.ico', bytes: new Uint8Array(await icoBlob.arrayBuffer()) });
+    }
+    entries.push({ name: 'manifest-icons.json', bytes: buildIconManifestJson(base, ZIP_PNG_SIZES) });
+
+    const zipBlob = buildZipBlob(entries);
+    $('#iconSizeBadge').textContent = `全套图标包已生成（${entries.length} 文件 · ${fmtBytes(zipBlob.size)}）`;
+    download(zipBlob, `${base}-icon-pack.zip`);
+  } catch (err) {
+    console.error(err);
+    showNotice('图标全套 ZIP 打包失败：' + (err && err.message ? err.message : err), 'err');
   } finally {
     restore();
   }

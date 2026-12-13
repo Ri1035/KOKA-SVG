@@ -12,6 +12,7 @@
 import { removeSolidBackground } from './matte.js';
 
 export const ICO_SIZES = [16, 32, 48, 64, 128, 256];
+export const ZIP_PNG_SIZES = [16, 32, 48, 64, 128, 192, 256, 512, 1024];
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -174,6 +175,240 @@ export function buildIcoBlob(frames) {
   return new Blob([buildIcoBytes(frames)], { type: 'image/x-icon' });
 }
 
+/* ==================== Apple / Figma 连续曲率超椭圆（Squircle） ==================== */
+
+/**
+ * 生成 iOS / macOS / Figma 风格的连续曲率超椭圆（Squircle）纯三次贝塞尔 SVG 路径。
+ * 每个角由「G2 曲率平滑入肩 + 中心圆弧 + 对称出肩」三段 C 组成，兼容所有 SVG 与 Canvas Path2D。
+ * @param {number} size 正方形边长
+ * @param {number} radiusPct 圆角百分比（0–50，iOS 标准约 22.37%）
+ * @param {number} smoothing 曲率平滑度（0=标准圆角，0.6=Apple iOS 预设，1=最大平滑）
+ * @returns {string} SVG path `d` 字符串
+ */
+export function buildSquircleSvgPath(size, radiusPct = 22.37, smoothing = 0.6) {
+  const S = Math.max(1, Number(size) || 512);
+  const pct = clamp(Number(radiusPct) || 0, 0, 50);
+  const r = (S * pct) / 100;
+  const f = fmtSvgNum;
+
+  if (r <= 0.25) {
+    return `M0 0H${f(S)}V${f(S)}H0Z`;
+  }
+  const K = 0.5522847498307936;
+  if (pct >= 50 || r >= S * 0.5 - 0.1) {
+    const h = S * 0.5, k = h * K;
+    return [
+      `M${f(h)} 0`,
+      `C${f(h + k)} 0 ${f(S)} ${f(h - k)} ${f(S)} ${f(h)}`,
+      `C${f(S)} ${f(h + k)} ${f(h + k)} ${f(S)} ${f(h)} ${f(S)}`,
+      `C${f(h - k)} ${f(S)} 0 ${f(h + k)} 0 ${f(h)}`,
+      `C0 ${f(h - k)} ${f(h - k)} 0 ${f(h)} 0Z`
+    ].join('');
+  }
+
+  const s = clamp(Number(smoothing) || 0, 0, 1);
+  const p = Math.min((1 + s) * r, S * 0.5);
+  const effS = Math.max(0, p / r - 1);
+
+  if (effS <= 1e-4) {
+    const k = r * K;
+    return [
+      `M${f(r)} 0H${f(S - r)}`,
+      `C${f(S - r + k)} 0 ${f(S)} ${f(r - k)} ${f(S)} ${f(r)}V${f(S - r)}`,
+      `C${f(S)} ${f(S - r + k)} ${f(S - r + k)} ${f(S)} ${f(S - r)} ${f(S)}H${f(r)}`,
+      `C${f(r - k)} ${f(S)} 0 ${f(S - r + k)} 0 ${f(S - r)}V${f(r)}`,
+      `C0 ${f(r - k)} ${f(r - k)} 0 ${f(r)} 0Z`
+    ].join('');
+  }
+
+  // 右上角局部坐标（以角点为原点，沿顺时针从 (-p, 0) 到 (0, p)）
+  const theta = (Math.PI / 4) * effS;
+  const sinT = Math.sin(theta), cosT = Math.cos(theta);
+  const arcAngle = Math.PI * 0.5 - 2 * theta;
+  const kArc = (4 / 3) * r * Math.tan(arcAngle / 4);
+
+  const ax1 = -r + r * sinT, ay1 = r - r * cosT;
+  const ax2 = -r + r * cosT, ay2 = r - r * sinT;
+
+  const d2 = r * Math.tan(theta * 0.5);
+  const qx = ax1 - d2 * cosT; // 切线与顶边 y=0 的交点横坐标
+  const d1 = Math.max(1e-4, qx - (-p));
+
+  const beta = 0.72;
+  const alphaRaw = 1 - (1.5 * beta * beta * d2 * d2) / Math.max(1e-6, r * d1 * sinT);
+  const alpha = clamp(alphaRaw, 0.35, 0.92);
+
+  // 右上角三段贝塞尔局部控制点（相对角点 (S, 0)）
+  const localSegs = [
+    // 入肩：(-p, 0) -> (ax1, ay1)
+    [
+      [-p + alpha * d1, 0],
+      [ax1 - beta * d2 * cosT, ay1 - beta * d2 * sinT],
+      [ax1, ay1]
+    ],
+    // 中心圆弧：(ax1, ay1) -> (ax2, ay2)
+    [
+      [ax1 + kArc * cosT, ay1 + kArc * sinT],
+      [ax2 - kArc * sinT, ay2 - kArc * cosT],
+      [ax2, ay2]
+    ],
+    // 出肩（关于 45° 对角线对称）：(ax2, ay2) -> (0, p)
+    [
+      [ax2 + beta * d2 * sinT, ay2 + beta * d2 * cosT],
+      [0, p - alpha * d1],
+      [0, p]
+    ]
+  ];
+
+  // 将右上角局部坐标旋转映射到四个角：TR(0°), BR(90°), BL(180°), TL(270°)
+  const mapCorner = (corner, lx, ly) => {
+    if (corner === 0) return [S + lx, ly];       // TR
+    if (corner === 1) return [S - ly, S + lx];   // BR
+    if (corner === 2) return [-lx, S - ly];      // BL
+    return [ly, -lx];                             // TL
+  };
+
+  const emitCorner = (corner) => localSegs.map(([c1, c2, end]) => {
+    const p1 = mapCorner(corner, c1[0], c1[1]);
+    const p2 = mapCorner(corner, c2[0], c2[1]);
+    const pe = mapCorner(corner, end[0], end[1]);
+    return `C${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])} ${f(pe[0])} ${f(pe[1])}`;
+  }).join('');
+
+  const parts = [`M${f(p)} 0`];
+  if (S - 2 * p > 1e-3) parts.push(`H${f(S - p)}`);
+  parts.push(emitCorner(0));
+  if (S - 2 * p > 1e-3) parts.push(`V${f(S - p)}`);
+  parts.push(emitCorner(1));
+  if (S - 2 * p > 1e-3) parts.push(`H${f(p)}`);
+  parts.push(emitCorner(2));
+  if (S - 2 * p > 1e-3) parts.push(`V${f(p)}`);
+  parts.push(emitCorner(3));
+  parts.push('Z');
+  return parts.join('');
+}
+
+/* ==================== 零依赖标准 PKZIP（Store 模式，适合 PNG/ICO/SVG 全套打包） ==================== */
+
+const CRC32_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  CRC32_TABLE[i] = c >>> 0;
+}
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * 零依赖封装标准 ZIP 归档（Store 模式，兼容 Windows/macOS/Linux 解压器与 UTF-8 文件名）
+ * @param {Array<{ name: string, bytes: Uint8Array | string }>} entries
+ * @returns {Uint8Array}
+ */
+export function buildZipBytes(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    throw new Error('ZIP 封装至少需要一个文件');
+  }
+  const encoder = new TextEncoder();
+  const items = entries.map(e => {
+    const nameBytes = encoder.encode(String(e.name || 'file').replace(/^\/+/, ''));
+    const data = typeof e.bytes === 'string' ? encoder.encode(e.bytes) : new Uint8Array(e.bytes);
+    return { nameBytes, data, crc: crc32(data), offset: 0 };
+  });
+
+  const now = new Date();
+  const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+
+  let localTotal = 0;
+  let cdTotal = 0;
+  for (const it of items) {
+    it.offset = localTotal;
+    localTotal += 30 + it.nameBytes.length + it.data.length;
+    cdTotal += 46 + it.nameBytes.length;
+  }
+
+  const out = new Uint8Array(localTotal + cdTotal + 22);
+  const view = new DataView(out.buffer);
+  let pos = 0;
+
+  for (const it of items) {
+    view.setUint32(pos, 0x04034b50, true);      // Local file header signature
+    view.setUint16(pos + 4, 20, true);          // Version needed (2.0)
+    view.setUint16(pos + 6, 0x0800, true);      // UTF-8 filename flag
+    view.setUint16(pos + 8, 0, true);           // Compression: 0 (Store)
+    view.setUint16(pos + 10, dosTime, true);
+    view.setUint16(pos + 12, dosDate, true);
+    view.setUint32(pos + 14, it.crc, true);
+    view.setUint32(pos + 18, it.data.length, true);
+    view.setUint32(pos + 22, it.data.length, true);
+    view.setUint16(pos + 26, it.nameBytes.length, true);
+    view.setUint16(pos + 28, 0, true);          // Extra field length
+    pos += 30;
+    out.set(it.nameBytes, pos);
+    pos += it.nameBytes.length;
+    out.set(it.data, pos);
+    pos += it.data.length;
+  }
+
+  const cdStart = pos;
+  for (const it of items) {
+    view.setUint32(pos, 0x02014b50, true);      // Central directory signature
+    view.setUint16(pos + 4, 20, true);          // Version made by
+    view.setUint16(pos + 6, 20, true);          // Version needed
+    view.setUint16(pos + 8, 0x0800, true);      // UTF-8 flag
+    view.setUint16(pos + 10, 0, true);          // Store
+    view.setUint16(pos + 12, dosTime, true);
+    view.setUint16(pos + 14, dosDate, true);
+    view.setUint32(pos + 16, it.crc, true);
+    view.setUint32(pos + 20, it.data.length, true);
+    view.setUint32(pos + 24, it.data.length, true);
+    view.setUint16(pos + 28, it.nameBytes.length, true);
+    view.setUint16(pos + 30, 0, true);          // Extra len
+    view.setUint16(pos + 32, 0, true);          // Comment len
+    view.setUint16(pos + 34, 0, true);          // Disk start
+    view.setUint16(pos + 36, 0, true);          // Internal attrs
+    view.setUint32(pos + 38, 0, true);          // External attrs
+    view.setUint32(pos + 42, it.offset, true);  // Relative offset of local header
+    pos += 46;
+    out.set(it.nameBytes, pos);
+    pos += it.nameBytes.length;
+  }
+
+  view.setUint32(pos, 0x06054b50, true);        // End of central directory
+  view.setUint16(pos + 4, 0, true);
+  view.setUint16(pos + 6, 0, true);
+  view.setUint16(pos + 8, items.length, true);
+  view.setUint16(pos + 10, items.length, true);
+  view.setUint32(pos + 12, cdTotal, true);
+  view.setUint32(pos + 16, cdStart, true);
+  view.setUint16(pos + 20, 0, true);
+  return out;
+}
+
+export function buildZipBlob(entries) {
+  return new Blob([buildZipBytes(entries)], { type: 'application/zip' });
+}
+
+export function buildIconManifestJson(baseName = 'icon', sizes = ZIP_PNG_SIZES) {
+  const clean = String(baseName || 'icon').replace(/[^\w\-\u4e00-\u9fa5]/g, '_') || 'icon';
+  const icons = [
+    { src: `${clean}.svg`, sizes: 'any', type: 'image/svg+xml' },
+    ...sizes.map(s => ({
+      src: `png/${clean}-${s}x${s}.png`,
+      sizes: `${s}x${s}`,
+      type: 'image/png',
+      purpose: s >= 192 ? 'any maskable' : 'any'
+    }))
+  ];
+  return JSON.stringify({ name: clean, icons }, null, 2) + '\n';
+}
+
 /**
  * 解析 SVG 根节点的 viewBox（缺省时回退到 width/height 或传入的参考尺寸）
  */
@@ -240,14 +475,21 @@ export function buildSquareSvg(rawSvgText, srcW, srcH, bounds, opts = {}) {
   const ty = plan.dy + (plan.dh - cropH * scale) * 0.5 - cropY * scale;
 
   const radiusPct = clamp(Number(opts.radiusPct) || 0, 0, 50);
+  const cornerShape = opts.cornerShape === 'squircle' ? 'squircle' : 'round';
   let defs = '';
   let clipOpen = '';
   let clipClose = '';
   if (radiusPct > 0) {
-    const r = (size * radiusPct) / 100;
-    const clipShape = radiusPct >= 50
-      ? `<circle cx="${fmtSvgNum(size / 2)}" cy="${fmtSvgNum(size / 2)}" r="${fmtSvgNum(size / 2)}"/>`
-      : `<rect x="0" y="0" width="${size}" height="${size}" rx="${fmtSvgNum(r)}" ry="${fmtSvgNum(r)}"/>`;
+    let clipShape;
+    if (radiusPct >= 50) {
+      clipShape = `<circle cx="${fmtSvgNum(size / 2)}" cy="${fmtSvgNum(size / 2)}" r="${fmtSvgNum(size / 2)}"/>`;
+    } else if (cornerShape === 'squircle') {
+      const sqD = buildSquircleSvgPath(size, radiusPct, opts.cornerSmoothing ?? 0.6);
+      clipShape = `<path d="${sqD}"/>`;
+    } else {
+      const r = (size * radiusPct) / 100;
+      clipShape = `<rect x="0" y="0" width="${size}" height="${size}" rx="${fmtSvgNum(r)}" ry="${fmtSvgNum(r)}"/>`;
+    }
     defs = `<defs><clipPath id="vk-icon-clip">${clipShape}</clipPath></defs>`;
     clipOpen = '<g clip-path="url(#vk-icon-clip)">';
     clipClose = '</g>';
@@ -276,9 +518,15 @@ function makeCanvas(w, h) {
   return c;
 }
 
-function roundedClipPath(ctx, size, radiusPct) {
-  const r = clamp(radiusPct, 0, 50) / 100 * size;
+function roundedClipPath(ctx, size, radiusPct, cornerShape = 'round', cornerSmoothing = 0.6) {
+  const pct = clamp(radiusPct, 0, 50);
+  const r = pct / 100 * size;
   if (r <= 0.25) return;
+  if (cornerShape === 'squircle' && pct < 50 && typeof Path2D !== 'undefined') {
+    const d = buildSquircleSvgPath(size, pct, cornerSmoothing);
+    ctx.clip(new Path2D(d));
+    return;
+  }
   ctx.beginPath();
   if (r >= size / 2 - 0.5) {
     ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
@@ -474,7 +722,7 @@ export function renderSquareIconFromPrepared(prepared, targetSize, opts = {}) {
   const out = makeCanvas(size, size);
   const ctx = out.getContext('2d');
   ctx.save();
-  roundedClipPath(ctx, size, Number(opts.radiusPct) || 0);
+  roundedClipPath(ctx, size, Number(opts.radiusPct) || 0, opts.cornerShape || 'round', opts.cornerSmoothing ?? 0.6);
 
   // 底板填充逻辑：
   // - 不去白底：默认用原图边缘背景色补齐 1:1 画布，用户指定底色时优先用指定色

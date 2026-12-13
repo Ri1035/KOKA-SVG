@@ -3,11 +3,15 @@
 
 import {
   ICO_SIZES,
+  ZIP_PNG_SIZES,
   sampleBorderColor,
   findSubjectBounds,
   computeSquarePlan,
   protectInteriorFromMatte,
   buildIcoBytes,
+  buildSquircleSvgPath,
+  buildZipBytes,
+  buildIconManifestJson,
   parseSvgViewBox,
   buildSquareSvg
 } from '../icon-studio.js';
@@ -144,6 +148,36 @@ const ok = (cond, msg) => {
   ok(sqKeep.svg.includes('viewBox="0 0 256 256"') && sqKeep.svg.includes('<rect width="256" height="256" fill="#ffffff"/>'),
     '不去白底模式自动补齐 1:1 纯白底板');
   ok(sqKeep.svg.includes('<circle cx="128" cy="128" r="128"/>'), '50% 圆角输出正圆 clipPath');
+
+  /* 7. v9.5 Apple/Figma 连续曲率超椭圆（Squircle）+ 零依赖全套 ZIP 归档 */
+  const sqD = buildSquircleSvgPath(512, 22, 0.6);
+  const cSegs = (sqD.match(/C/g) || []).length;
+  ok(sqD.startsWith('M') && sqD.endsWith('Z') && cSegs === 12,
+    `超椭圆 Squircle 生成 4 角 × 3 段平滑三次贝塞尔（C=${cSegs}）`);
+  const sqIcon = buildSquareSvg(srcSvg, 640, 460, bounds, {
+    size: 512, fitMode: 'crop', paddingPct: 8, bgMode: 'remove',
+    plateBg: 'transparent', radiusPct: 22, cornerShape: 'squircle'
+  });
+  ok(sqIcon.svg.includes('<clipPath id="vk-icon-clip"><path d="M'),
+    '超椭圆模式在 1:1 SVG 中注入连续曲率 <path> clipPath');
+
+  const manifest = buildIconManifestJson('my-app', ZIP_PNG_SIZES);
+  const parsedManifest = JSON.parse(manifest);
+  ok(parsedManifest.icons.length === ZIP_PNG_SIZES.length + 1 && parsedManifest.icons[0].type === 'image/svg+xml',
+    `manifest-icons.json 清单格式合法（${parsedManifest.icons.length} 项）`);
+
+  const zip = buildZipBytes([
+    { name: 'icon.svg', bytes: sqIcon.svg },
+    { name: 'png/icon-32x32.png', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]) },
+    { name: 'manifest-icons.json', bytes: manifest }
+  ]);
+  const zv = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const eocdOff = zip.length - 22;
+  ok(zv.getUint32(0, true) === 0x04034b50, 'ZIP 首个 Local File Header 魔数正确');
+  ok(zv.getUint32(eocdOff, true) === 0x06054b50 && zv.getUint16(eocdOff + 10, true) === 3,
+    `ZIP EOCD 尾标与文件条目数精确（entries=${zv.getUint16(eocdOff + 10, true)}，${zip.length} B）`);
+  const cdOff = zv.getUint32(eocdOff + 16, true);
+  ok(zv.getUint32(cdOff, true) === 0x02014b50, 'ZIP Central Directory 偏移与魔数对齐');
 }
 
 process.exit(fail ? 1 : 0);

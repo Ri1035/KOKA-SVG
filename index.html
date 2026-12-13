@@ -233,8 +233,18 @@ button{font:inherit;color:inherit}
 /* ---------- 面板栅格 ---------- */
 .panel{display:none;grid-template-columns:392px minmax(0,1fr);gap:20px;align-items:start}
 .panel.active{display:grid}
-@media (max-width:1080px){ .panel.active{grid-template-columns:1fr} }
+@media (min-width:1081px){ .panel .col:last-child{position:sticky;top:18px} }
+@media (max-width:1080px){
+  .panel.active{grid-template-columns:1fr}
+  .panel .col:last-child{order:-1}
+}
 .col{display:flex;flex-direction:column;gap:16px;min-width:0}
+
+.file-slot:empty{display:none}
+.file-slot .filetag{
+  margin-top:0;padding:12px 15px;
+  background:var(--surface);border-radius:var(--r-xl);box-shadow:var(--clay-2);
+}
 
 /* ---------- 卡片 ---------- */
 .card{background:var(--surface);border-radius:var(--r-xl);box-shadow:var(--clay-2);padding:18px}
@@ -341,18 +351,17 @@ button{font:inherit;color:inherit}
 .seg button.on{background:linear-gradient(180deg,#FFFFFF,var(--surface));color:#5A3FC0;box-shadow:var(--clay-1)}
 @media (prefers-color-scheme: dark){ .seg button.on{background:var(--surface-3);color:var(--c-violet)} }
 .seg button:disabled{opacity:.45;cursor:not-allowed}
-.seg-eng{grid-auto-flow:row;grid-template-columns:1fr 1fr;gap:8px}
-.seg-eng button{white-space:normal;line-height:1.35;padding:9px 8px}
-.seg-eng button:nth-child(3){grid-column:1/-1}
+.seg-eng{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.seg-eng button{white-space:nowrap;line-height:1.2;padding:9px 6px;font-size:12px}
 
 /* ---------- 预设网格 ---------- */
 .presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .preset{
   text-align:left;cursor:pointer;font:inherit;
   background:var(--surface);border:0;border-radius:var(--r-md);
-  padding:10px 12px;box-shadow:var(--clay-1);
+  padding:10px 11px;box-shadow:var(--clay-1);
   transition:box-shadow var(--ease),transform var(--ease),background var(--ease);
-  min-height:56px;display:flex;flex-direction:column;justify-content:center;
+  min-height:52px;display:flex;flex-direction:column;justify-content:center;
 }
 .preset:hover{transform:translateY(-2px);box-shadow:var(--clay-2)}
 .preset:active{transform:translateY(1px);box-shadow:var(--clay-pressed)}
@@ -489,9 +498,14 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
 .stage{
   background:var(--surface);border-radius:var(--r-2xl);
   overflow:hidden;display:flex;flex-direction:column;
-  box-shadow:var(--clay-3);min-height:580px;
+  box-shadow:var(--clay-3);min-height:clamp(540px,calc(100vh - 190px),740px);
+  transition:box-shadow var(--ease),background var(--ease);
 }
-@media (max-width:767px){ .stage{min-height:420px} }
+.stage.over{
+  background:linear-gradient(180deg,#F5F1FF,var(--surface));
+  box-shadow:var(--clay-3),0 0 0 3px rgba(167,139,250,.55);
+}
+@media (max-width:767px){ .stage{min-height:340px} }
 
 .stage-head{
   display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
@@ -610,16 +624,34 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
 
 .empty{
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
-  color:var(--text-2);font-size:13px;font-weight:600;padding:56px 20px;text-align:center;flex:1;
+  color:var(--text-2);font-size:13px;font-weight:600;padding:52px 20px;text-align:center;flex:1;
 }
+.empty-drop{
+  margin:4px 18px 18px;border-radius:var(--r-xl);
+  background:var(--surface-2);box-shadow:var(--clay-pressed);
+  border:2px dashed rgba(139,111,240,.28);cursor:pointer;
+  transition:border-color var(--ease),background var(--ease),box-shadow var(--ease);
+}
+.empty-drop:hover,.stage.over .empty-drop{
+  border-color:var(--c-violet-d);
+  background:linear-gradient(180deg,#F5F1FF,var(--surface-2));
+}
+@media (prefers-color-scheme: dark){
+  .stage.over{background:linear-gradient(180deg,#2D2448,var(--surface))}
+  .empty-drop:hover,.stage.over .empty-drop{background:linear-gradient(180deg,#2A2145,var(--surface-2))}
+}
+@media (max-width:767px){ .empty-drop{margin:4px 12px 12px;padding:38px 16px} }
+.empty-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px}
 .empty .big{
   width:72px;height:72px;border-radius:var(--r-xl);display:grid;place-items:center;
   color:#4F35B8;background:linear-gradient(180deg,#EDE6FF,#D8CAFB);box-shadow:var(--clay-violet);
+  transition:transform var(--ease);
 }
+.empty-drop:hover .big,.stage.over .empty-drop .big{transform:translateY(-3px) scale(1.04)}
 @media (prefers-color-scheme: dark){
   .empty .big{color:#fff;background:linear-gradient(180deg,#4A3A7A,#382C60)}
 }
-.empty .sub{font-size:12px;font-weight:500;max-width:340px;line-height:1.55;color:var(--text-3)}
+.empty .sub{font-size:12px;font-weight:500;max-width:380px;line-height:1.55;color:var(--text-3)}
 
 .hint{font-size:12px;color:var(--text-3);line-height:1.5;font-weight:500}
 .hidden{display:none !important}
@@ -803,32 +835,11 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
   <!-- ============ Tab 1：位图转矢量 ============ -->
   <section class="panel active" id="panel-r2v">
     <div class="col">
+      <div class="file-slot" id="file1"></div>
 
       <div class="card">
         <div class="card-head-row">
-          <h3>1 · 输入位图</h3>
-          <span class="hint">PNG · JPG · WebP</span>
-        </div>
-        <button class="drop" id="drop1" type="button">
-          <div class="ico">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
-            </svg>
-          </div>
-          <div class="t1">点击选择，或拖拽图片到此处 / 右侧舞台</div>
-          <div class="t2">推荐扁平 Logo、图标文字或卡通插画</div>
-        </button>
-        <div class="demo-row">
-          <span class="hint">没有现成图片？</span>
-          <button class="btn ghost xs" id="demo1Color" type="button">彩色图形示例</button>
-          <button class="btn ghost xs" id="demo1Line" type="button">黑白线稿示例</button>
-        </div>
-        <div id="file1"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head-row">
-          <h3>2 · 转换风格</h3>
+          <h3>1 · 转换风格</h3>
           <span class="hint" id="sumTpl">默认均衡</span>
         </div>
         <div class="reco hidden" id="recoBox">
@@ -868,7 +879,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
 
       <div class="card collapsible" id="foldAdv">
         <button class="card-head" type="button" aria-expanded="false" aria-controls="foldAdvBody">
-          <h3>3 · 高级微调</h3>
+          <h3>2 · 高级微调</h3>
           <span class="card-sum" id="sumAdv">VTracer · 自动×2 · SVGO</span>
           <span class="caret">›</span>
         </button>
@@ -881,11 +892,11 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
 
           <div class="set-pane on" data-pane="engine">
             <div class="seg seg-eng" id="engineSeg" style="margin-bottom:12px">
-              <button data-engine="vtracer" class="on" type="button">VTracer · 彩色</button>
-              <button data-engine="potrace" type="button">Potrace · 黑白</button>
-              <button data-engine="imagetracer" type="button">ImageTracer · 实验</button>
+              <button data-engine="vtracer" class="on" type="button">VTracer 彩色</button>
+              <button data-engine="potrace" type="button">Potrace 黑白</button>
+              <button data-engine="imagetracer" type="button">ImageTracer</button>
             </div>
-            <div class="presets" id="presets" style="margin-bottom:14px"></div>
+            <div class="presets hidden" id="presets" style="margin-bottom:14px"></div>
             <div id="params"></div>
             <button class="toggle" id="advToggle" type="button" style="margin-top:14px"><span class="caret">›</span>底层引擎细参</button>
             <div class="adv" id="advBox"></div>
@@ -987,14 +998,14 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             <span class="hint" id="hint1">等待导入图片</span>
           </div>
           <div class="btnrow">
-            <button class="btn ghost sm" id="import1" type="button">换图</button>
+            <button class="btn ghost sm hidden" id="import1" type="button">换图</button>
             <button class="btn ghost sm hidden" id="rerun1" type="button">重新转换</button>
-            <button class="btn ghost sm" id="dl1" type="button" disabled>下载 SVG</button>
-            <button class="btn ghost sm" id="copy1" type="button" disabled>复制源码</button>
+            <button class="btn ghost sm hidden" id="dl1" type="button" disabled>下载 SVG</button>
+            <button class="btn ghost sm hidden" id="copy1" type="button" disabled>复制源码</button>
           </div>
         </div>
 
-        <div class="inspect-bar" id="inspectBar">
+        <div class="inspect-bar hidden" id="inspectBar">
           <div class="inspect-seg" id="viewSeg" role="group" aria-label="检视模式">
             <button type="button" data-view="side" class="on" disabled>并排对比</button>
             <button type="button" data-view="split" disabled>拉链叠加</button>
@@ -1015,14 +1026,19 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
         </div>
 
         <div class="stage-body" id="stage1">
-          <div class="empty">
+          <div class="empty empty-drop" id="emptyDrop1">
             <div class="big">
-              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="M21 15l-5-5L5 21"/>
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
               </svg>
             </div>
-            <div>导入或拖入图片开始转换</div>
-            <div class="sub">转换后可直接放大 800%、拉链叠加或切换「线框节点」检查边缘毛刺与节点数量</div>
+            <div>点击选择，或拖拽图片到此处开始转换</div>
+            <div class="sub">支持 PNG · JPG · WebP · 推荐扁平 Logo、图标文字或卡通插画</div>
+            <div class="empty-actions">
+              <button class="btn sm" id="pick1Btn" data-pick="1" type="button">选择图片</button>
+              <button class="btn ghost sm" id="demo1Color" type="button">彩色图形示例</button>
+              <button class="btn ghost sm" id="demo1Line" type="button">黑白线稿示例</button>
+            </div>
           </div>
         </div>
         <div class="stats hidden" id="stats1"></div>
@@ -1033,19 +1049,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
   <!-- ============ Tab 2：矢量转位图 ============ -->
   <section class="panel" id="panel-v2r">
     <div class="col">
-      <div class="card">
-        <h3>输入 SVG</h3>
-        <button class="drop" id="drop2" type="button">
-          <div class="ico">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
-            </svg>
-          </div>
-          <div class="t1">点击选择，或拖拽 SVG 到此处</div>
-          <div class="t2">.svg · .svgz</div>
-        </button>
-        <div id="file2"></div>
-      </div>
+      <div class="file-slot" id="file2"></div>
 
       <div class="card">
         <h3>输出设置</h3>
@@ -1108,21 +1112,27 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
       <div class="stage">
         <div class="stage-head">
           <div class="ttl-wrap"><span class="ttl">渲染结果</span></div>
-          <button class="btn ghost sm" id="dl2" type="button" disabled>下载图片</button>
+          <div class="btnrow">
+            <button class="btn ghost sm hidden" id="import2" type="button">换图</button>
+            <button class="btn ghost sm hidden" id="dl2" type="button" disabled>下载图片</button>
+          </div>
         </div>
         <div class="progress" id="prog2" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
           <div class="progress-track"><i class="progress-fill"></i></div>
           <span class="progress-label">准备中</span>
         </div>
         <div class="stage-body" id="stage2">
-          <div class="empty">
+          <div class="empty empty-drop" id="emptyDrop2">
             <div class="big">
-              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="M21 15l-5-5L5 21"/>
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
               </svg>
             </div>
-            <div>载入 SVG 后生成位图</div>
-            <div class="sub">resvg 引擎提供跨设备一致的抗锯齿质量</div>
+            <div>点击选择，或拖拽 SVG 到此处生成位图</div>
+            <div class="sub">支持 .svg · .svgz · resvg 引擎提供跨设备一致的抗锯齿质量</div>
+            <div class="empty-actions">
+              <button class="btn sm" id="pick2Btn" data-pick="1" type="button">选择 SVG</button>
+            </div>
           </div>
         </div>
         <div class="stats hidden" id="stats2"></div>
@@ -1133,22 +1143,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
   <!-- ============ Tab 3：去背景 ============ -->
   <section class="panel" id="panel-matte">
     <div class="col">
-      <div class="card">
-        <h3>输入图片</h3>
-        <button class="drop" id="drop4" type="button">
-          <div class="ico">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
-            </svg>
-          </div>
-          <div class="t1">点击选择，或拖拽图片到此处</div>
-          <div class="t2">PNG · JPG · WebP · GIF · BMP</div>
-        </button>
-        <div class="btnrow" style="margin-top:11px">
-          <button class="btn ghost xs" id="demo4" type="button">载入示例图</button>
-        </div>
-        <div id="file4"></div>
-      </div>
+      <div class="file-slot" id="file4"></div>
 
       <div class="card">
         <h3>背景色与抠图参数</h3>
@@ -1206,8 +1201,9 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
         <div class="stage-head">
           <div class="ttl-wrap"><span class="ttl">抠图结果</span></div>
           <div class="btnrow">
+            <button class="btn ghost sm hidden" id="import4" type="button">换图</button>
             <button class="btn ghost sm" id="viewToggle4" type="button" style="display:none">只看结果</button>
-            <button class="btn ghost sm" id="dl4" type="button" disabled>下载图片</button>
+            <button class="btn ghost sm hidden" id="dl4" type="button" disabled>下载图片</button>
           </div>
         </div>
         <div class="progress" id="prog4" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -1215,14 +1211,18 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
           <span class="progress-label">准备中</span>
         </div>
         <div class="stage-body" id="stage4">
-          <div class="empty">
+          <div class="empty empty-drop" id="emptyDrop4">
             <div class="big">
-              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 4h16v16H4z" opacity=".45"/><path d="M9.5 14.5L6 11l2-2 3.5 3.5"/><path d="M14.5 9.5L18 13l-2 2-3.5-3.5"/>
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
               </svg>
             </div>
-            <div>载入一张图片后去除背景</div>
-            <div class="sub">按颜色阈值在本地完成，适合白底商品图、Logo、印章等纯色背景</div>
+            <div>点击选择，或拖拽图片到此处去除背景</div>
+            <div class="sub">PNG · JPG · WebP · GIF · BMP · 本地颜色阈值抠图，适合白底 Logo 与印章</div>
+            <div class="empty-actions">
+              <button class="btn sm" id="pick4Btn" data-pick="1" type="button">选择图片</button>
+              <button class="btn ghost sm" id="demo4" type="button">载入示例图</button>
+            </div>
           </div>
         </div>
         <div class="stats hidden" id="stats4"></div>
@@ -1233,19 +1233,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
   <!-- ============ Tab 4：优化压缩 ============ -->
   <section class="panel" id="panel-opt">
     <div class="col">
-      <div class="card">
-        <h3>输入 SVG</h3>
-        <button class="drop" id="drop3" type="button">
-          <div class="ico">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
-            </svg>
-          </div>
-          <div class="t1">点击选择，或拖拽 SVG 到此处</div>
-          <div class="t2">.svg · .svgz</div>
-        </button>
-        <div id="file3"></div>
-      </div>
+      <div class="file-slot" id="file3"></div>
 
       <div class="card collapsible" id="foldPost3">
         <button class="card-head" type="button" aria-expanded="false" aria-controls="foldPostBody3">
@@ -1319,8 +1307,9 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
         <div class="stage-head">
           <div class="ttl-wrap"><span class="ttl">优化结果</span></div>
           <div class="btnrow">
-            <button class="btn ghost sm" id="dl3" type="button" disabled>下载 SVG</button>
-            <button class="btn ghost sm" id="dl3z" type="button" disabled>下载 SVGZ</button>
+            <button class="btn ghost sm hidden" id="import3" type="button">换图</button>
+            <button class="btn ghost sm hidden" id="dl3" type="button" disabled>下载 SVG</button>
+            <button class="btn ghost sm hidden" id="dl3z" type="button" disabled>下载 SVGZ</button>
           </div>
         </div>
         <div class="progress" id="prog3" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -1328,14 +1317,17 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
           <span class="progress-label">准备中</span>
         </div>
         <div class="stage-body" id="stage3">
-          <div class="empty">
+          <div class="empty empty-drop" id="emptyDrop3">
             <div class="big">
-              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 3v18M5 8l7-5 7 5v8l-7 5-7-5z"/>
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
               </svg>
             </div>
-            <div>载入 SVG 后开始优化</div>
-            <div class="sub">SVGO 在本地压缩，不改变矢量外观</div>
+            <div>点击选择，或拖拽 SVG 到此处开始优化</div>
+            <div class="sub">支持 .svg · .svgz · SVGO 在本地压缩，不改变矢量外观</div>
+            <div class="empty-actions">
+              <button class="btn sm" id="pick3Btn" data-pick="1" type="button">选择 SVG</button>
+            </div>
           </div>
         </div>
         <div class="stats hidden" id="stats3"></div>

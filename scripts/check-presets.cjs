@@ -293,16 +293,21 @@ console.log('\n=== 管线冲突修复（v8.6）===');
   for (const id of ['faithful', 'line']) ok(snapOff.includes(id), '模板 ' + id + ' 近似色合并关闭');
 }
 
-console.log('\n=== v8.9 UI 精简与检视工作台契约 ===');
+console.log('\n=== v9.0 单一上传舞台与 UI 精简契约 ===');
 {
   const navCount = (html.match(/<nav class="tabs"/g) || []).length;
   ok(navCount === 1, `全局导航栏唯一（实得 ${navCount}）`);
   for (const tab of ['r2v', 'v2r', 'matte', 'opt']) {
     ok(html.includes(`data-tab="${tab}"`), `保留顶层标签页 ${tab}`);
   }
-  for (const id of ['drop1', 'foldAdv', 'viewSeg', 'zoomOut', 'zoomReset', 'zoomIn', 'zoomFit', 'noticeBar']) {
+  for (const id of ['drop1', 'drop2', 'drop3', 'drop4']) {
+    ok(!html.includes(`id="${id}"`), `已移除左侧冗余上传区 #${id}`);
+  }
+  for (const id of ['emptyDrop1', 'pick1Btn', 'demo1Color', 'demo1Line', 'import1', 'foldAdv', 'inspectBar', 'viewSeg', 'zoomOut', 'zoomReset', 'zoomIn', 'zoomFit', 'noticeBar']) {
     ok(html.includes(`id="${id}"`), `#${id} 存在`);
   }
+  ok((src.match(/#demo1Color/g) || []).length <= 1, '#demo1Color 无重复事件绑定');
+  ok(/S1\.engine !== 'vtracer'/.test(src), 'VTracer 模式下隐藏高级区重复 #presets 网格');
   ok(/function buildWireframeSvg/.test(src), '线框与锚点检视构建函数存在');
   ok(!/(dlEps|dlDxf|exportMode|epsTransparent|foldEps3|toLegacySvg)/.test(html + src),
     'CorelDRAW X4 / CMYK EPS / DXF 已从界面彻底移除');

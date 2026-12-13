@@ -310,46 +310,61 @@ function fileTag(host, file, onRemove) {
   host.appendChild(row);
 }
 
-function wireDrop(dropEl, inputHandler) {
+const ICON_UPLOAD = `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>`;
+
+function emptyUploadState({ dropId, title, sub, pickId, pickLabel, extraActions = '' }) {
+  return `<div class="empty empty-drop" id="${dropId}">
+    <div class="big">${ICON_UPLOAD}</div>
+    <div>${title}</div>
+    ${sub ? `<div class="sub">${sub}</div>` : ''}
+    <div class="empty-actions">
+      <button class="btn sm" id="${pickId}" data-pick="1" type="button">${pickLabel}</button>
+      ${extraActions}
+    </div>
+  </div>`;
+}
+
+/** 右侧舞台统一文件入口：空态点击选择、全程拖拽换图、阶段头部「换图」按钮 */
+function createStageFilePicker(stageSelector, importBtnSelector, accept, onFile) {
+  const stageEl = $(stageSelector);
+  const stageCard = stageEl ? stageEl.closest('.stage') : null;
   const pick = document.createElement('input');
   pick.type = 'file';
+  if (accept) pick.accept = accept;
   pick.style.display = 'none';
   document.body.appendChild(pick);
-
-  dropEl.addEventListener('click', () => pick.click());
   pick.addEventListener('change', () => {
-    if (pick.files[0]) inputHandler(pick.files[0]);
+    if (pick.files[0]) onFile(pick.files[0]);
     pick.value = '';
   });
 
-  ['dragenter', 'dragover'].forEach(ev =>
-    dropEl.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach(ev =>
-    dropEl.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.remove('over'); }));
-  dropEl.addEventListener('drop', e => {
-    const f = e.dataTransfer.files[0];
-    if (f) inputHandler(f);
-  });
-  return pick;
-}
-
-/** 仅拖放（不劫持点击）：把预览区本身变成可投放区 */
-function wireDropZone(zone, inputHandler, pick) {
-  ['dragenter', 'dragover'].forEach(ev =>
-    zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach(ev =>
-    zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.remove('over'); }));
-  zone.addEventListener('drop', e => {
-    const f = e.dataTransfer.files[0];
-    if (f) inputHandler(f);
-  });
-  /* 点击也能换图（忽略落在控件上的点击，避免误触发） */
-  if (pick) {
-    zone.addEventListener('click', e => {
-      if (e.target.closest('button,a,input,label,select,textarea')) return;
+  if (stageEl) {
+    const dropHost = stageCard || stageEl;
+    ['dragenter', 'dragover'].forEach(ev =>
+      dropHost.addEventListener(ev, e => { e.preventDefault(); dropHost.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach(ev =>
+      dropHost.addEventListener(ev, e => { e.preventDefault(); dropHost.classList.remove('over'); }));
+    dropHost.addEventListener('drop', e => {
+      const f = e.dataTransfer.files[0];
+      if (f) onFile(f);
+    });
+    stageEl.addEventListener('click', e => {
+      const dropZone = e.target.closest('.empty-drop');
+      if (!dropZone) return;
+      if (e.target.closest('button') && !e.target.closest('[data-pick]')) return;
       pick.click();
     });
   }
+  const importBtn = $(importBtnSelector);
+  if (importBtn) importBtn.addEventListener('click', () => pick.click());
+  return pick;
+}
+
+function setStageButtons(ids, visible) {
+  ids.forEach(sel => {
+    const el = $(sel);
+    if (el) el.classList.toggle('hidden', !visible);
+  });
 }
 
 function statCard(items) {
@@ -670,7 +685,10 @@ function wireFold(rootId, defaultOpen = false, group = null) {
   const body = root.querySelector('.card-body');
   if (!head || !body) return;
 
+  let hTimer1 = null, hTimer2 = null;
   const apply = (open) => {
+    clearTimeout(hTimer1);
+    clearTimeout(hTimer2);
     root.classList.toggle('open', open);
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
@@ -680,13 +698,14 @@ function wireFold(rootId, defaultOpen = false, group = null) {
         });
       }
       const setH = () => {
+        if (!root.classList.contains('open')) return;
         const h = body.scrollHeight;
         body.style.maxHeight = h > 0 ? (h + 40) + 'px' : '1800px';
       };
       setH();
       // 字体/图标加载完成后内容实际高度会变，二次校准避免底部被裁
-      setTimeout(setH, 300);
-      setTimeout(setH, 900);
+      hTimer1 = setTimeout(setH, 300);
+      hTimer2 = setTimeout(setH, 900);
       body.style.opacity = '1';
       body.style.marginTop = '14px';
     } else {
@@ -735,15 +754,15 @@ const PRESETS = {
     /* v8.7：颜色精度 6→8、层差 32→16。依据 VM EPS 对照实测（bc / winter / sunflower / mandala 四图）：
        6/32 → 8/16 分别 +0.27 / +3.44 / +0.66 / +0.33 dB，白缝与观感代理不回归。
        旧值 6/32 是 v7.1 在旧管线上测得；当前管线（近似色合并 + 描边补偿）下会丢掉浅色带。 */
-    logo:   { name: 'Logo 图标', desc: '默认档 · 细节与体积平衡（v8.2 修正为去噪 8）', opts: { clustering: 'color-cluster', hierarchical: 'cutout', filterSpeckle: 8, simplify: 1, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 1 } },
-    detail: { name: '高细节', desc: '保留眼睛高光/鼻孔等细部（v6.8 实测）· 边缘略锯、体积较大', opts: { clustering: 'color-cluster', hierarchical: 'cutout', filterSpeckle: 4, simplify: 0, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 2 } },
-    photo:  { name: '照片', desc: '连续色调，保留细节', opts: { preset: 'photo', hierarchical: 'cutout', filterSpeckle: 4, simplify: 1, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 1 } },
+    logo:   { name: 'Logo 图标', desc: '默认均衡 · 细节与节点兼顾', opts: { clustering: 'color-cluster', hierarchical: 'cutout', filterSpeckle: 8, simplify: 1, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 1 } },
+    detail: { name: '高细节', desc: '保留高光与细小结构', opts: { clustering: 'color-cluster', hierarchical: 'cutout', filterSpeckle: 4, simplify: 0, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 2 } },
+    photo:  { name: '照片', desc: '连续色调 · 保留色彩过渡', opts: { preset: 'photo', hierarchical: 'cutout', filterSpeckle: 4, simplify: 1, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 1 } },
     line:   { name: '线稿 / 签名', desc: '黑白线条与轮廓', opts: { clustering: 'bw', adaptive: true, hierarchical: 'stacked', filterSpeckle: 2, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 2 } },
-    poster: { name: '海报扁平', desc: '自动减色，体积更小', opts: { preset: 'poster', maxColors: 12, hierarchical: 'stacked', simplify: 1.5, optimize: 2, filterSpeckle: 4, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 2 } },
+    poster: { name: '海报扁平', desc: '自动减色 · 体积更精简', opts: { preset: 'poster', maxColors: 12, hierarchical: 'stacked', simplify: 1.5, optimize: 2, filterSpeckle: 4, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, mode: 'spline', pathPrecision: 2 } },
     pixel:  { name: '像素画', desc: '保留硬边方格', opts: { clustering: 'color-cluster', hierarchical: 'stacked', mode: 'pixel', filterSpeckle: 0, colorPrecision: 8, maxIterations: 0, pathPrecision: 0 } },
     /* vmde 档的 pathPrecision 同步降为 1：与 logo 同族，路径精度只影响坐标小数位数，
        PSNR 实测完全持平（锚点数逐位相同）、体积更小 → 无条件更优 */
-    vmde:   { name: 'vmde 最高保真', desc: '细节最多 · 体积最大（实测最保真）', opts: { clustering: 'color-cluster', hierarchical: 'cutout', mode: 'spline', filterSpeckle: 6, simplify: 1, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, pathPrecision: 1 } }
+    vmde:   { name: '最高保真', desc: '保留更多细微层次', opts: { clustering: 'color-cluster', hierarchical: 'cutout', mode: 'spline', filterSpeckle: 6, simplify: 1, colorPrecision: 8, layerDifference: 16, cornerThreshold: 60, lengthThreshold: 4, maxIterations: 10, pathPrecision: 1 } }
   },
   potrace: {
     sharp:  { name: '锐利线条', desc: '拐角保留，几何图形', opts: { turdsize: 2, alphamax: 0, opticurve: 1, opttolerance: 0.2, extractcolors: 0, turnpolicy: 4 } },
@@ -755,8 +774,8 @@ const PRESETS = {
 
 const SCHEMA = {
   vtracer: [
-    { key: 'filterSpeckle', label: '去噪（越小越保细节）', min: 0, max: 32, step: 1, def: 8 },
-    { key: 'layerDifference', label: '层间差异阈值（越大色层越少）', min: 0, max: 64, step: 1, def: 16 },
+    { key: 'filterSpeckle', label: '去噪强度（越小越保细节）', min: 0, max: 32, step: 1, def: 8 },
+    { key: 'layerDifference', label: '色层差异（越大色层越少）', min: 0, max: 64, step: 1, def: 16 },
     { key: 'maxColors', label: '最大色数（0 为不限）', min: 0, max: 64, step: 1, def: 0 },
     { key: 'cornerThreshold', label: '拐角阈值', min: 0, max: 180, step: 1, def: 60 },
     { key: 'lengthThreshold', label: '细节保留度', min: 0, max: 20, step: 1, def: 4 }
@@ -783,9 +802,9 @@ const ADV = {
     { key: 'mode', label: '曲线模式', type: 'select', options: [['spline', '平滑样条'], ['polygon', '多边形'], ['pixel', '像素不简化']] },
     { key: 'colorPrecision', label: '颜色精度', type: 'range', min: 1, max: 8, step: 1, def: 8 },
     { key: 'pathPrecision', label: '路径精度', type: 'range', min: 0, max: 8, step: 1, def: 1 },
-    { key: 'simplify', label: '曲线简化容差（0 关闭；vmde 档为 1）', type: 'range', min: 0, max: 5, step: 0.5, def: 0 },
-    { key: 'watershedDetail', label: '分水岭细节（仅分区=分水岭时生效）', type: 'range', min: 16, max: 512, step: 16, def: 128 },
-    { key: 'optimize', label: '输出优化（0 关 / 1 量化清理 / 2 加缩写）', type: 'range', min: 0, max: 2, step: 1, def: 0 }
+    { key: 'simplify', label: '曲线简化容差（0 关闭）', type: 'range', min: 0, max: 5, step: 0.5, def: 0 },
+    { key: 'watershedDetail', label: '分水岭细节（仅分水岭生效）', type: 'range', min: 16, max: 512, step: 16, def: 128 },
+    { key: 'optimize', label: '输出优化（0 关 / 1 清理 / 2 压缩）', type: 'range', min: 0, max: 2, step: 1, def: 0 }
   ],
   potrace: [
     { key: 'turnpolicy', label: '拐角策略', type: 'select', options: [['4', '少数派（推荐）'], ['0', '黑色优先'], ['1', '白色优先'], ['5', '多数派']] },
@@ -804,22 +823,26 @@ const S1 = {
 
 function renderPresets() {
   const host = $('#presets');
+  const showGrid = S1.engine !== 'vtracer';
+  host.classList.toggle('hidden', !showGrid);
   host.innerHTML = '';
-  Object.entries(PRESETS[S1.engine]).forEach(([id, p]) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'preset' + (id === S1.preset ? ' on' : '');
-    b.innerHTML = `<span class="p1"></span><span class="p2"></span>`;
-    $('.p1', b).textContent = p.name;
-    $('.p2', b).textContent = p.desc;
-    b.addEventListener('click', () => {
-      S1.preset = id;
-      S1.lastKey = '';              // 切预设必须让下次转换重新计算（否则会复用上次结果 → "不切换"的观感）
-      renderPresets();
-      renderParams();
+  if (showGrid) {
+    Object.entries(PRESETS[S1.engine]).forEach(([id, p]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'preset' + (id === S1.preset ? ' on' : '');
+      b.innerHTML = `<span class="p1"></span><span class="p2"></span>`;
+      $('.p1', b).textContent = p.name;
+      $('.p2', b).textContent = p.desc;
+      b.addEventListener('click', () => {
+        S1.preset = id;
+        S1.lastKey = '';              // 切预设必须让下次转换重新计算（否则会复用上次结果 → "不切换"的观感）
+        renderPresets();
+        renderParams();
+      });
+      host.appendChild(b);
     });
-    host.appendChild(b);
-  });
+  }
   syncFoldHeights();
 }
 
@@ -1049,6 +1072,8 @@ function buildWireframeSvg(svgText) {
 function updateInspectControls() {
   const hasSrc = !!S1.imageData;
   const hasSvg = !!S1.svgUrl;
+  const bar = $('#inspectBar');
+  if (bar) bar.classList.toggle('hidden', !hasSrc);
   $$('#viewSeg button').forEach(b => {
     const v = b.dataset.view;
     b.disabled = v === 'side' ? !hasSrc : !hasSvg;
@@ -1468,6 +1493,39 @@ async function runVectorize(force) {
   }
 }
 
+const EMPTY_STAGE_ARGS = {
+  r2v: {
+    dropId: 'emptyDrop1',
+    title: '点击选择，或拖拽图片到此处开始转换',
+    sub: '支持 PNG · JPG · WebP · 推荐扁平 Logo、图标文字或卡通插画',
+    pickId: 'pick1Btn',
+    pickLabel: '选择图片',
+    extraActions: `<button class="btn ghost sm" id="demo1Color" type="button">彩色图形示例</button><button class="btn ghost sm" id="demo1Line" type="button">黑白线稿示例</button>`
+  },
+  v2r: {
+    dropId: 'emptyDrop2',
+    title: '点击选择，或拖拽 SVG 到此处生成位图',
+    sub: '支持 .svg · .svgz · resvg 引擎提供跨设备一致的抗锯齿质量',
+    pickId: 'pick2Btn',
+    pickLabel: '选择 SVG'
+  },
+  opt: {
+    dropId: 'emptyDrop3',
+    title: '点击选择，或拖拽 SVG 到此处开始优化',
+    sub: '支持 .svg · .svgz · SVGO 在本地压缩，不改变矢量外观',
+    pickId: 'pick3Btn',
+    pickLabel: '选择 SVG'
+  },
+  matte: {
+    dropId: 'emptyDrop4',
+    title: '点击选择，或拖拽图片到此处去除背景',
+    sub: 'PNG · JPG · WebP · GIF · BMP · 本地纯色背景抠图，适合白底 Logo 与印章',
+    pickId: 'pick4Btn',
+    pickLabel: '选择图片',
+    extraActions: `<button class="btn ghost sm" id="demo4" type="button">载入示例图</button>`
+  }
+};
+
 function clearS1() {
   revoke(S1.srcUrl); revoke(S1.svgUrl); revoke(S1.wireUrl);
   S1.imageData = null; S1.file = null; S1.srcUrl = ''; S1.svgUrl = ''; S1.wireUrl = '';
@@ -1476,12 +1534,12 @@ function clearS1() {
   PROG[1].reset();
   $('#file1').innerHTML = '';
   $('#run1').disabled = true;
-  $('#rerun1').classList.add('hidden');
+  setStageButtons(['#import1', '#rerun1', '#dl1', '#copy1'], false);
   $('#dl1').disabled = true;
   $('#copy1').disabled = true;
   $('#hint1').textContent = '等待导入图片';
   $('#stats1').classList.add('hidden');
-  $('#stage1').innerHTML = emptyState(ICON_IMAGE, '导入或拖入图片开始转换', '转换后可直接放大 800%、拉链叠加或切换「线框节点」检查边缘毛刺与节点数量');
+  $('#stage1').innerHTML = emptyUploadState(EMPTY_STAGE_ARGS.r2v);
   const reco = $('#recoBox');
   if (reco) reco.classList.add('hidden');
   updateInspectControls();
@@ -1505,7 +1563,7 @@ const onFile1 = async file => {
     PROG[1].reset();
     fileTag($('#file1'), file, clearS1);
     $('#run1').disabled = false;
-    $('#rerun1').classList.remove('hidden');
+    setStageButtons(['#import1', '#rerun1', '#dl1', '#copy1'], true);
     $('#dl1').disabled = true;
     $('#copy1').disabled = true;
     $('#hint1').textContent = `${S1.w} × ${S1.h} · 待转换`;
@@ -1517,10 +1575,15 @@ const onFile1 = async file => {
   }
 };
 
-/* 左侧上传区 + 顶部换图按钮共享选图器；右侧舞台支持直接拖放换图 */
-const pick1 = wireDrop($('#drop1'), onFile1);
-$('#import1').addEventListener('click', () => pick1.click());
-wireDropZone($('#stage1'), onFile1, null);
+/* 右侧舞台作为唯一上传与换图入口 */
+createStageFilePicker('#stage1', '#import1', 'image/*', onFile1);
+$('#stage1').addEventListener('click', async e => {
+  const btn = e.target.closest('#demo1Color, #demo1Line');
+  if (!btn) return;
+  const isColor = btn.id === 'demo1Color';
+  const blob = await canvasToBlob(makeDemo(isColor ? 'color' : 'line'), 'image/png');
+  if (blob) await onFile1(new File([blob], isColor ? 'demo-logo.png' : 'demo-line.png', { type: 'image/png' }));
+});
 
 $('#engineSeg').addEventListener('click', e => {
   const b = e.target.closest('button');
@@ -1578,21 +1641,21 @@ function presetAdv(id) {
 
 const TEMPLATES = [
   {
-    id: 'daily', name: '默认均衡', desc: 'Logo/日常图标 · 细节与整洁平衡',
+    id: 'daily', name: '默认均衡', desc: 'Logo 图标 · 细节与整洁均衡',
     params: presetParams('logo'),
     adv: presetAdv('logo'),
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: true, tol: 50, frag: true, fragTol: 6, fillSnap: true }
   },
   {
-    id: 'artwork', name: '卡通插画', desc: '抗锯齿圆润轮廓 · 保护高光细节',
+    id: 'artwork', name: '卡通插画', desc: '抗锯齿圆润轮廓 · 保高光',
     params: { ...presetParams('logo'), filterSpeckle: 6 },
     adv: presetAdv('logo'),
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: true, tol: 150, frag: true, fragTol: 6, fillSnap: true }
   },
   {
-    id: 'lean', name: '极简少节点', desc: '合并碎块与锚点 · 更易编辑',
+    id: 'lean', name: '极简少节点', desc: '合并碎块锚点 · 更易编辑',
     params: { filterSpeckle: 14, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 8 },
     adv: presetAdv('logo'),
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: false },
@@ -1606,14 +1669,14 @@ const TEMPLATES = [
     post: { merge: false, tol: 30, frag: false, fragTol: 4, fillSnap: false }
   },
   {
-    id: 'editable', name: '分层叠加', desc: '色块各自完整 · 移动不露白缝',
+    id: 'editable', name: '分层叠加', desc: '完整叠层 · 移动不露白缝',
     params: presetParams('logo'),
     adv: { clustering: 'color-cluster', hierarchical: 'stacked' },
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: true, tol: 50, frag: true, fragTol: 6, fillSnap: true }
   },
   {
-    id: 'line', name: '黑白线稿', desc: '纯黑白轮廓 · 适合文字/印章',
+    id: 'line', name: '黑白线稿', desc: '纯黑白轮廓 · 文字与印章',
     params: { filterSpeckle: 2, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 4 },
     adv: { clustering: 'bw', hierarchical: 'stacked' },
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
@@ -2074,19 +2137,21 @@ function makeDemo(kind) {
   return c;
 }
 
-$('#demo1Color').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
-});
-$('#demo1Line').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
-});
-
-
 /* ============================ Tab2 · 矢量转位图 ============================ */
 
 const S2 = { svgText: '', svgUrl: '', outUrl: '', file: null, w: 0, h: 0, out: null, ext: 'png' };
+
+function clearS2() {
+  revoke(S2.svgUrl); revoke(S2.outUrl);
+  S2.svgText = ''; S2.svgUrl = ''; S2.outUrl = ''; S2.file = null; S2.out = null;
+  PROG[2].reset();
+  $('#file2').innerHTML = '';
+  $('#run2').disabled = true;
+  $('#dl2').disabled = true;
+  setStageButtons(['#import2', '#dl2'], false);
+  $('#stats2').classList.add('hidden');
+  $('#stage2').innerHTML = emptyUploadState(EMPTY_STAGE_ARGS.v2r);
+}
 
 async function loadSvgForRaster(file) {
   const text = await readSvgFile(file);
@@ -2098,13 +2163,14 @@ async function loadSvgForRaster(file) {
   S2.w = meta.w; S2.h = meta.h;
   S2.svgUrl = makeUrl(S2.svgUrl, text, 'image/svg+xml');
 
-  $('#stage2').innerHTML = emptyState(
-    ICON_IMAGE,
-    `已载入 ${meta.w} × ${meta.h}`,
-    '设置好右侧参数后点击「生成位图」'
-  ) + `<div class="pane" style="border-top:1px solid var(--border)"><div class="canvas-wrap plain"><img src="${S2.svgUrl}" alt="SVG 预览" style="max-height:320px"></div></div>`;
+  $('#stage2').innerHTML = `
+    <div class="pane">
+      <div class="pane-head"><span>已载入 SVG · 点击「生成位图」输出</span><span class="hint">${meta.w} × ${meta.h}</span></div>
+      <div class="canvas-wrap plain"><img src="${S2.svgUrl}" alt="SVG 预览"></div>
+    </div>`;
   $('#run2').disabled = false;
   $('#dl2').disabled = true;
+  setStageButtons(['#import2', '#dl2'], true);
   $('#stats2').classList.add('hidden');
   PROG[2].reset();
 }
@@ -2138,15 +2204,6 @@ async function rasterizeViaCanvas(svgUrl, w, h, bg, format) {
   return c;
 }
 
-$('#demo1Color').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
-});
-$('#demo1Line').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
-});
-
 function downsample(srcCanvas, w, h) {
   if (srcCanvas.width === w && srcCanvas.height === h) return srcCanvas;
   const c = document.createElement('canvas');
@@ -2157,15 +2214,6 @@ function downsample(srcCanvas, w, h) {
   ctx.drawImage(srcCanvas, 0, 0, w, h);
   return c;
 }
-
-$('#demo1Color').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
-});
-$('#demo1Line').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
-});
 
 async function runRasterize() {
   const btn = $('#run2');
@@ -2279,20 +2327,11 @@ async function runRasterize() {
   }
 }
 
-wireDrop($('#drop2'), async file => {
+createStageFilePicker('#stage2', '#import2', '.svg,.svgz,image/svg+xml', async file => {
   try {
     hideNotice();
     await loadSvgForRaster(file);
-    fileTag($('#file2'), file, () => {
-      revoke(S2.svgUrl);
-      S2.svgText = ''; S2.svgUrl = '';
-      PROG[2].reset();
-      $('#file2').innerHTML = '';
-      $('#run2').disabled = true;
-      $('#dl2').disabled = true;
-      $('#stats2').classList.add('hidden');
-      $('#stage2').innerHTML = emptyState(ICON_IMAGE, '载入 SVG 后生成位图', 'resvg 引擎提供跨设备一致的抗锯齿质量');
-    });
+    fileTag($('#file2'), file, clearS2);
   } catch (err) { showNotice(err.message || err, 'err'); }
 });
 
@@ -2340,7 +2379,21 @@ function localOptimize(src, opt) {
   return s.replace(/>\s+</g, '><').replace(/\s{2,}/g, ' ').trim();
 }
 
-wireDrop($('#drop3'), async file => {
+function clearS3() {
+  S3.src = ''; S3.out = ''; S3.gz = null; S3.file = null;
+  revoke(S3.srcUrl); revoke(S3.outUrl);
+  S3.srcUrl = ''; S3.outUrl = '';
+  PROG[3].reset();
+  $('#file3').innerHTML = '';
+  $('#run3').disabled = true;
+  $('#dl3').disabled = true;
+  $('#dl3z').disabled = true;
+  setStageButtons(['#import3', '#dl3', '#dl3z'], false);
+  $('#stats3').classList.add('hidden');
+  $('#stage3').innerHTML = emptyUploadState(EMPTY_STAGE_ARGS.opt);
+}
+
+createStageFilePicker('#stage3', '#import3', '.svg,.svgz,image/svg+xml', async file => {
   try {
     hideNotice();
     const text = await readSvgFile(file);
@@ -2349,20 +2402,19 @@ wireDrop($('#drop3'), async file => {
     S3.src = text;
     S3.file = file;
     S3.srcSize = new Blob([text]).size;
+    S3.srcUrl = makeUrl(S3.srcUrl, text, 'image/svg+xml');
+    $('#stage3').innerHTML = `
+      <div class="pane">
+        <div class="pane-head"><span>原始 SVG · 点击「开始优化」生成结果</span><span class="hint">${fmtBytes(S3.srcSize)}</span></div>
+        <div class="canvas-wrap plain"><img src="${S3.srcUrl}" alt="原始 SVG"></div>
+      </div>`;
     $('#run3').disabled = false;
+    $('#dl3').disabled = true;
+    $('#dl3z').disabled = true;
+    setStageButtons(['#import3', '#dl3', '#dl3z'], true);
+    $('#stats3').classList.add('hidden');
     PROG[3].reset();
-    fileTag($('#file3'), file, () => {
-      S3.src = ''; S3.out = ''; S3.gz = null;
-      revoke(S3.srcUrl); revoke(S3.outUrl);
-      S3.srcUrl = ''; S3.outUrl = '';
-      PROG[3].reset();
-      $('#file3').innerHTML = '';
-      $('#run3').disabled = true;
-      $('#dl3').disabled = true;
-      $('#dl3z').disabled = true;
-      $('#stats3').classList.add('hidden');
-      $('#stage3').innerHTML = emptyState(ICON_SQUEEZE, '载入 SVG 后开始优化', 'SVGO 在本地压缩，不改变矢量外观');
-    });
+    fileTag($('#file3'), file, clearS3);
   } catch (err) { showNotice(err.message || err, 'err'); }
 });
 
@@ -2512,15 +2564,6 @@ function imageDataToCanvas(imageData) {
   return c;
 }
 
-$('#demo1Color').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
-});
-$('#demo1Line').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
-});
-
 function collectMatteOpts() {
   return {
     key: S4.keyMode === 'pick' ? hexToRgb($('#matteKey').value) : null,
@@ -2669,6 +2712,17 @@ async function processMatte() {
   }
 }
 
+function clearS4() {
+  S4.imageData = null; S4.file = null;
+  revoke(S4.srcUrl); S4.srcUrl = '';
+  $('#file4').innerHTML = '';
+  $('#run4').disabled = true;
+  setStageButtons(['#import4', '#dl4'], false);
+  $('#viewToggle4').style.display = 'none';
+  clearMatteResult();
+  $('#stage4').innerHTML = emptyUploadState(EMPTY_STAGE_ARGS.matte);
+}
+
 async function loadMatteFile(file) {
   if (!file || !file.type.startsWith('image/')) {
     PROG[4].fail('请选择图片文件');
@@ -2684,15 +2738,8 @@ async function loadMatteFile(file) {
 
     detectKey();
     renderStage4();
-    fileTag($('#file4'), file, () => {
-      S4.imageData = null; S4.file = null;
-      revoke(S4.srcUrl); S4.srcUrl = '';
-      $('#file4').innerHTML = '';
-      $('#run4').disabled = true;
-      $('#stage4').innerHTML = emptyState('', '载入一张图片后去除背景', '');
-      $('#viewToggle4').style.display = 'none';
-      clearMatteResult();
-    });
+    setStageButtons(['#import4', '#dl4'], true);
+    fileTag($('#file4'), file, clearS4);
     $('#run4').disabled = false;
     clearMatteResult();
   } catch (e) {
@@ -2701,7 +2748,13 @@ async function loadMatteFile(file) {
   }
 }
 
-wireDrop($('#drop4'), loadMatteFile);
+createStageFilePicker('#stage4', '#import4', 'image/*', loadMatteFile);
+$('#stage4').addEventListener('click', async e => {
+  if (!e.target.closest('#demo4')) return;
+  const c = makeMatteDemo();
+  const blob = await canvasToBlob(c, 'image/png');
+  if (blob) await loadMatteFile(new File([blob], 'demo-product.png', { type: 'image/png' }));
+});
 
 $('#matteKeyMode').addEventListener('click', e => {
   const b = e.target.closest('button[data-mode]');
@@ -2770,21 +2823,6 @@ function makeMatteDemo() {
   ctx.beginPath(); ctx.arc(330, 120, 58, 0, Math.PI * 2); ctx.stroke();
   return c;
 }
-
-$('#demo1Color').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
-});
-$('#demo1Line').addEventListener('click', async () => {
-  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
-  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
-});
-
-$('#demo4').addEventListener('click', async () => {
-  const c = makeMatteDemo();
-  const blob = await canvasToBlob(c, 'image/png');
-  await loadMatteFile(new File([blob], 'demo-product.png', { type: 'image/png' }));
-});
 
 /* ============================ 启动 ============================ */
 

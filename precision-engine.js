@@ -1068,7 +1068,7 @@ function stripBorderWhiteBackground(seg, minChannel = 244) {
   return { strippedRgb: entry.rgb, strippedPixels: tail };
 }
 
-/* ==================== 4.5 现代微渐变识别与相邻梯度带归并（<linearGradient>） ==================== */
+/* ==================== 4.5 现代微渐变识别与相邻梯度带归并（<linearGradient> + <radialGradient>） ==================== */
 
 function makeGradStats() {
   return {
@@ -1197,12 +1197,351 @@ function solveLinearGradientFit(st) {
   };
 }
 
+/** 4×4 线性方程组部分主元高斯消元（用于各向同性二次曲面径向圆心闭式求解） */
+function solveSmallLinear(mat, rhs, dim) {
+  const A = Array.from({ length: dim }, (_, r) => {
+    const row = new Float64Array(dim + 1);
+    for (let c = 0; c < dim; c++) row[c] = mat[r * dim + c];
+    row[dim] = rhs[r];
+    return row;
+  });
+  for (let col = 0; col < dim; col++) {
+    let piv = col, best = Math.abs(A[col][col]);
+    for (let r = col + 1; r < dim; r++) {
+      const v = Math.abs(A[r][col]);
+      if (v > best) { best = v; piv = r; }
+    }
+    if (best < 1e-12) return null;
+    if (piv !== col) { const tmp = A[col]; A[col] = A[piv]; A[piv] = tmp; }
+    const diag = A[col][col];
+    for (let r = col + 1; r < dim; r++) {
+      const f = A[r][col] / diag;
+      if (f === 0) continue;
+      for (let c = col; c <= dim; c++) A[r][c] -= f * A[col][c];
+    }
+  }
+  const x = new Float64Array(dim);
+  for (let r = dim - 1; r >= 0; r--) {
+    let s = A[r][dim];
+    for (let c = r + 1; c < dim; c++) s -= A[r][c] * x[c];
+    x[r] = s / A[r][r];
+  }
+  return x;
+}
+
+/** 对给定采样点集拟合 2 色标线性径向颜色 C_k(d) = a_k + b_k * d，返回残差与斜率 */
+function evalRadialLinear2(xs, ys, rs, gs, bs, m, cx, cy) {
+  let sd = 0, sd2 = 0, sr = 0, sg = 0, sb = 0, sdr = 0, sdg = 0, sdb = 0;
+  let sr2 = 0, sg2 = 0, sb2 = 0, dMax = 0;
+  for (let i = 0; i < m; i++) {
+    const d = Math.hypot(xs[i] - cx, ys[i] - cy);
+    if (d > dMax) dMax = d;
+    const r = rs[i], g = gs[i], b = bs[i];
+    sd += d; sd2 += d * d;
+    sr += r; sg += g; sb += b;
+    sr2 += r * r; sg2 += g * g; sb2 += b * b;
+    sdr += d * r; sdg += d * g; sdb += d * b;
+  }
+  const md = sd / m;
+  const vdd = sd2 - m * md * md;
+  if (vdd < 1e-6 || dMax < 8) return null;
+  const solve1 = (sk, sk2, sdk) => {
+    const cov = sdk - md * sk;
+    const b1 = cov / vdd;
+    const a0 = sk / m - b1 * md;
+    const tss = Math.max(0, sk2 - (sk * sk) / m);
+    const rss = Math.max(0, tss - b1 * cov);
+    return { a0, b1, tss, rss };
+  };
+  const fR = solve1(sr, sr2, sdr);
+  const fG = solve1(sg, sg2, sdg);
+  const fB = solve1(sb, sb2, sdb);
+  const tss = fR.tss + fG.tss + fB.tss;
+  const rss = fR.rss + fG.rss + fB.rss;
+  return { fR, fG, fB, tss, rss, dMax };
+}
+
+/** 在给定圆心与半径上用分段线性屋顶基（0%, tMid, 100%）闭式最小二乘拟合 3 色标径向曲线 */
+function evalRadialStops3At(xs, ys, rs, gs, bs, m, cx, cy, R, tMid) {
+  if (R < 8) return null;
+  const invR = 1 / R;
+  const invLo = 1 / tMid, invHi = 1 / (1 - tMid);
+  const M = new Float64Array(9);
+  const bR = new Float64Array(3), bG = new Float64Array(3), bB = new Float64Array(3);
+  for (let i = 0; i < m; i++) {
+    let t = Math.hypot(xs[i] - cx, ys[i] - cy) * invR;
+    if (t > 1) t = 1;
+    let w0 = 0, w1 = 0, w2 = 0;
+    if (t <= tMid) { w1 = t * invLo; w0 = 1 - w1; }
+    else { w2 = (t - tMid) * invHi; w1 = 1 - w2; }
+    M[0] += w0 * w0; M[1] += w0 * w1; M[2] += w0 * w2;
+    M[4] += w1 * w1; M[5] += w1 * w2; M[8] += w2 * w2;
+    const r = rs[i], g = gs[i], b = bs[i];
+    bR[0] += w0 * r; bR[1] += w1 * r; bR[2] += w2 * r;
+    bG[0] += w0 * g; bG[1] += w1 * g; bG[2] += w2 * g;
+    bB[0] += w0 * b; bB[1] += w1 * b; bB[2] += w2 * b;
+  }
+  M[3] = M[1]; M[6] = M[2]; M[7] = M[5];
+  M[0] += 1e-4; M[4] += 1e-4; M[8] += 1e-4;
+  const sR = solveSmallLinear(M, bR, 3);
+  const sG = solveSmallLinear(M, bG, 3);
+  const sB = solveSmallLinear(M, bB, 3);
+  if (!sR || !sG || !sB) return null;
+
+  const clamp255 = v => Math.max(0, Math.min(255, Math.round(v)));
+  const stops = [
+    { offset: 0, rgb: [clamp255(sR[0]), clamp255(sG[0]), clamp255(sB[0])] },
+    { offset: tMid, rgb: [clamp255(sR[1]), clamp255(sG[1]), clamp255(sB[1])] },
+    { offset: 1, rgb: [clamp255(sR[2]), clamp255(sG[2]), clamp255(sB[2])] }
+  ];
+  let rss = 0;
+  for (let i = 0; i < m; i++) {
+    let t = Math.hypot(xs[i] - cx, ys[i] - cy) * invR;
+    if (t > 1) t = 1;
+    let pr, pg, pb;
+    if (t <= tMid) {
+      const f = t * invLo, o = 1 - f;
+      pr = stops[0].rgb[0] * o + stops[1].rgb[0] * f;
+      pg = stops[0].rgb[1] * o + stops[1].rgb[1] * f;
+      pb = stops[0].rgb[2] * o + stops[1].rgb[2] * f;
+    } else {
+      const f = (t - tMid) * invHi, o = 1 - f;
+      pr = stops[1].rgb[0] * o + stops[2].rgb[0] * f;
+      pg = stops[1].rgb[1] * o + stops[2].rgb[1] * f;
+      pb = stops[1].rgb[2] * o + stops[2].rgb[2] * f;
+    }
+    const er = pr - rs[i], eg = pg - gs[i], eb = pb - bs[i];
+    rss += er * er + eg * eg + eb * eb;
+  }
+  return { stops, rss, rmse: Math.sqrt(rss / (3 * m)), tMid };
+}
+
+function evalRadialStops3(xs, ys, rs, gs, bs, m, cx, cy, R) {
+  let best = null;
+  for (const tMid of [0.35, 0.5, 0.65]) {
+    const cand = evalRadialStops3At(xs, ys, rs, gs, bs, m, cx, cy, R, tMid);
+    if (cand && (!best || cand.rss < best.rss)) best = cand;
+  }
+  return best;
+}
+
 /**
- * 在原图分辨率上识别平滑线性渐变（先合并无阶跃断层的相邻渐变色带，再对满足严格误差门槛的区域生成原生 <linearGradient>）：
- * - 通过「共享边界原图色跃变 < 9.5 RGB + 联合线性平面 R² >= 0.86 + gradRmse <= 5.5 + 1D 秩约束」彻底防止误并平涂色块；
- * - 对符合条件的单区域或合并区域在 seg.palette 分配专属 gradient 条目并重写 seg.labels，使内部硬色带在构图前彻底消失。
+ * 闭式 4×4 各向同性二次曲面圆心初值 + 三种子多起点 + 阻尼 Gauss-Newton 欧氏径向渐变拟合
+ * 严格与平涂和线性渐变做模型竞争（避免平涂或大半径线性渐变误判为径向渐变）。
  */
-function detectAndFitLinearGradients(seg, srcRgba, srcW, srcH) {
+function solveRadialGradientFit(samples, linStats = null) {
+  const m = samples.count;
+  if (m < 80) return null;
+  const { xs, ys, rs, gs, bs, minX, maxX, minY, maxY } = samples;
+  const bw = maxX - minX + 1, bh = maxY - minY + 1;
+  const maxDim = Math.max(bw, bh);
+  if (Math.min(bw, bh) < 12 || maxDim < 20) return null;
+
+  const mx = 0.5 * (minX + maxX), my = 0.5 * (minY + maxY);
+  const invS = 1 / Math.max(1, maxDim);
+
+  // 种子 1：4×4 各向同性二次场 C_k(u,v) = q*(u^2+v^2) + a*u + b*v + c 闭式求解圆心
+  const M4 = new Float64Array(16);
+  const rR = new Float64Array(4), rG = new Float64Array(4), rB = new Float64Array(4);
+  let minL = Infinity, maxL = -Infinity;
+  for (let i = 0; i < m; i++) {
+    const u = (xs[i] - mx) * invS, v = (ys[i] - my) * invS;
+    const q = u * u + v * v;
+    const phi0 = q, phi1 = u, phi2 = v, phi3 = 1;
+    M4[0] += phi0 * phi0; M4[1] += phi0 * phi1; M4[2] += phi0 * phi2; M4[3] += phi0;
+    M4[5] += phi1 * phi1; M4[6] += phi1 * phi2; M4[7] += phi1;
+    M4[10] += phi2 * phi2; M4[11] += phi2; M4[15] += 1;
+    const r = rs[i], g = gs[i], b = bs[i];
+    rR[0] += phi0 * r; rR[1] += phi1 * r; rR[2] += phi2 * r; rR[3] += r;
+    rG[0] += phi0 * g; rG[1] += phi1 * g; rG[2] += phi2 * g; rG[3] += g;
+    rB[0] += phi0 * b; rB[1] += phi1 * b; rB[2] += phi2 * b; rB[3] += b;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (lum < minL) minL = lum;
+    if (lum > maxL) maxL = lum;
+  }
+  M4[4] = M4[1]; M4[8] = M4[2]; M4[9] = M4[6]; M4[12] = M4[3]; M4[13] = M4[7]; M4[14] = M4[11];
+
+  const seeds = [[mx, my]];
+  const wR = solveSmallLinear(M4, rR, 4);
+  const wG = solveSmallLinear(M4, rG, 4);
+  const wB = solveSmallLinear(M4, rB, 4);
+  if (wR && wG && wB) {
+    const denom = 2 * (wR[0] * wR[0] + wG[0] * wG[0] + wB[0] * wB[0]);
+    if (denom > 1e-4) {
+      const u0 = -(wR[0] * wR[1] + wG[0] * wG[1] + wB[0] * wB[1]) / denom;
+      const v0 = -(wR[0] * wR[2] + wG[0] * wG[2] + wB[0] * wB[2]) / denom;
+      if (Math.hypot(u0, v0) <= 1.8) {
+        seeds.push([mx + u0 / invS, my + v0 / invS]);
+      }
+    }
+  }
+
+  // 种子 2 & 3：最亮 8% 与最暗 8% 极值像素质心（精准捕获偏心球体高光焦点）
+  if (maxL - minL > 10) {
+    const hiTh = maxL - (maxL - minL) * 0.10;
+    const loTh = minL + (maxL - minL) * 0.10;
+    let hx = 0, hy = 0, hn = 0, lx = 0, ly = 0, ln = 0;
+    for (let i = 0; i < m; i++) {
+      const lum = 0.299 * rs[i] + 0.587 * gs[i] + 0.114 * bs[i];
+      if (lum >= hiTh) { hx += xs[i]; hy += ys[i]; hn++; }
+      if (lum <= loTh) { lx += xs[i]; ly += ys[i]; ln++; }
+    }
+    if (hn >= 4) seeds.push([hx / hn, hy / hn]);
+    if (ln >= 4) seeds.push([lx / ln, ly / ln]);
+  }
+
+  // 选取残差最小的初值，再跑 6 轮阻尼 Gauss-Newton 精修 (cx, cy)
+  let bestCx = mx, bestCy = my, bestEval = null;
+  for (const [scx, scy] of seeds) {
+    const ev = evalRadialLinear2(xs, ys, rs, gs, bs, m, scx, scy);
+    if (ev && (!bestEval || ev.rss < bestEval.rss)) {
+      bestEval = ev; bestCx = scx; bestCy = scy;
+    }
+  }
+  if (!bestEval) return null;
+
+  let cx = bestCx, cy = bestCy, cur = bestEval;
+  const maxStep = maxDim * 0.35;
+  for (let it = 0; it < 6; it++) {
+    const { fR, fG, fB } = cur;
+    const b2 = fR.b1 * fR.b1 + fG.b1 * fG.b1 + fB.b1 * fB.b1;
+    if (b2 < 1e-10) break;
+    let h00 = 0, h01 = 0, h11 = 0, g0 = 0, g1 = 0;
+    for (let i = 0; i < m; i++) {
+      const dx = xs[i] - cx, dy = ys[i] - cy;
+      const d = Math.hypot(dx, dy);
+      if (d < 0.5) continue;
+      const invD = 1 / d;
+      const nx = -dx * invD, ny = -dy * invD;
+      const eR = fR.a0 + fR.b1 * d - rs[i];
+      const eG = fG.a0 + fG.b1 * d - gs[i];
+      const eB = fB.a0 + fB.b1 * d - bs[i];
+      const eb = eR * fR.b1 + eG * fG.b1 + eB * fB.b1;
+      h00 += b2 * nx * nx;
+      h01 += b2 * nx * ny;
+      h11 += b2 * ny * ny;
+      g0 += eb * nx;
+      g1 += eb * ny;
+    }
+    const damp = 1e-3 * (h00 + h11 + 1);
+    const a00 = h00 + damp, a11 = h11 + damp;
+    const det = a00 * a11 - h01 * h01;
+    if (Math.abs(det) < 1e-12) break;
+    let stepX = -(a11 * g0 - h01 * g1) / det;
+    let stepY = -(-h01 * g0 + a00 * g1) / det;
+    const sl = Math.hypot(stepX, stepY);
+    if (sl < 0.08) break;
+    if (sl > maxStep) { const sc = maxStep / sl; stepX *= sc; stepY *= sc; }
+
+    let improved = false;
+    for (let alpha = 1; alpha >= 0.25; alpha *= 0.5) {
+      const ncx = cx + stepX * alpha, ncy = cy + stepY * alpha;
+      const cand = evalRadialLinear2(xs, ys, rs, gs, bs, m, ncx, ncy);
+      if (cand && cand.rss < cur.rss) {
+        cx = ncx; cy = ncy; cur = cand; improved = true;
+        break;
+      }
+    }
+    if (!improved) break;
+  }
+
+  const R = cur.dMax;
+  if (R < 10 || R > maxDim * 2.2) return null;
+
+  // 校验绕圆心的角度覆盖（至少跨 3 个 30° 扇区即 ≥ 90°，防止细长斜边假扮径向渐变）
+  let secMask = 0;
+  const rMinAng = R * 0.12;
+  for (let i = 0; i < m; i++) {
+    const dx = xs[i] - cx, dy = ys[i] - cy;
+    if (dx * dx + dy * dy < rMinAng * rMinAng) continue;
+    let ang = Math.atan2(dy, dx);
+    if (ang < 0) ang += Math.PI * 2;
+    const sec = Math.min(11, Math.floor((ang / (Math.PI * 2)) * 12));
+    secMask |= (1 << sec);
+  }
+  let secCount = 0;
+  for (let k = 0; k < 12; k++) if (secMask & (1 << k)) secCount++;
+  if (secCount < 3) return null;
+
+  const flatRmse = Math.sqrt(cur.tss / (3 * m));
+  const rmse2 = Math.sqrt(cur.rss / (3 * m));
+  const clamp255 = v => Math.max(0, Math.min(255, Math.round(v)));
+  let stops = [
+    { offset: 0, rgb: [clamp255(cur.fR.a0), clamp255(cur.fG.a0), clamp255(cur.fB.a0)] },
+    { offset: 1, rgb: [clamp255(cur.fR.a0 + cur.fR.b1 * R), clamp255(cur.fG.a0 + cur.fG.b1 * R), clamp255(cur.fB.a0 + cur.fB.b1 * R)] }
+  ];
+  let radRmse = rmse2;
+  let radRss = cur.rss;
+
+  // 若 3 色标分段线性显著降残差（典型 3D 光泽球/高光过渡），自动升级 3 色标
+  const fit3 = evalRadialStops3(xs, ys, rs, gs, bs, m, cx, cy, R);
+  if (fit3 && fit3.rmse < rmse2 * 0.78 && (rmse2 - fit3.rmse) > 0.7) {
+    stops = fit3.stops;
+    radRmse = fit3.rmse;
+    radRss = fit3.rss;
+  }
+
+  const radR2 = cur.tss > 1e-4 ? Math.max(0, 1 - radRss / cur.tss) : 0;
+  let spanDE = 0;
+  for (let i = 0; i < stops.length; i++) {
+    for (let j = i + 1; j < stops.length; j++) {
+      const la = rgbToLab(stops[i].rgb[0], stops[i].rgb[1], stops[i].rgb[2]);
+      const lb = rgbToLab(stops[j].rgb[0], stops[j].rgb[1], stops[j].rgb[2]);
+      const d = Math.hypot(la[0] - lb[0], la[1] - lb[1], la[2] - lb[2]);
+      if (d > spanDE) spanDE = d;
+    }
+  }
+
+  // 与线性渐变做模型竞争：径向残差须明显低于线性平面残差（防线性渐变被大圆误拟合）
+  const linFit = linStats ? solveLinearGradientFit(linStats) : null;
+  const linRmse = linFit ? linFit.gradRmse : flatRmse;
+
+  return {
+    cx, cy, r: R, stops,
+    flatRmse, linRmse, radRmse, radR2, spanDE, secCount
+  };
+}
+
+/** 采样指定连通分量集合的均匀抽样内点（供径向渐变快速稳健拟合） */
+function sampleComponentsInterior(comp, compIdSet, srcRgba, srcW, srcH, approxCount, maxSamples = 1800) {
+  const step = Math.max(1, Math.floor(Math.sqrt(Math.max(1, approxCount) / maxSamples)));
+  const cap = Math.min(approxCount + 8, maxSamples * 2 + 64);
+  const xs = new Float64Array(cap), ys = new Float64Array(cap);
+  const rs = new Float64Array(cap), gs = new Float64Array(cap), bs = new Float64Array(cap);
+  let count = 0;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let y = 1; y < srcH - 1; y += step) {
+    const row = y * srcW;
+    for (let x = 1; x < srcW - 1; x += step) {
+      const p = row + x;
+      const c = comp[p];
+      if (!compIdSet.has(c)) continue;
+      // 避开外轮廓异色边界（允许集合内部同心环之间的平滑边界参与采样）
+      if (!compIdSet.has(comp[p - 1]) || !compIdSet.has(comp[p + 1]) ||
+          !compIdSet.has(comp[p - srcW]) || !compIdSet.has(comp[p + srcW])) continue;
+      const qi = p * 4;
+      if (srcRgba[qi + 3] < 220) continue;
+      if (count >= cap) break;
+      const px = x + 0.5, py = y + 0.5;
+      xs[count] = px; ys[count] = py;
+      rs[count] = srcRgba[qi]; gs[count] = srcRgba[qi + 1]; bs[count] = srcRgba[qi + 2];
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+      count++;
+    }
+  }
+  return { xs, ys, rs, gs, bs, count, minX, maxX, minY, maxY };
+}
+
+/**
+ * 在原图分辨率上统一识别平滑线性渐变（<linearGradient>）与径向渐变（<radialGradient>）：
+ * - Pass 1：合并跨界连续且符合 1D 线性平面的相邻渐变色带，识别线性渐变；
+ * - Pass 2：对未被线性渐变占用的剩余同心/柔光平滑色带按跨界连续度聚簇，运行闭式二次圆心 + 阻尼 Gauss-Newton 拟合径向渐变，
+ *   并与平涂、线性模型严格竞争，彻底防止平涂图或线性渐变误触发。
+ */
+function detectAndFitGradients(seg, srcRgba, srcW, srcH) {
   const scale = Math.max(1, seg.scale || 1);
   const segW = seg.width, segH = seg.height;
   const nSrc = srcW * srcH;
@@ -1287,15 +1626,81 @@ function detectAndFitLinearGradients(seg, srcRgba, srcW, srcH) {
     }
   }
 
-  // 2. 并查集 RAG 归并：仅合并「跨界原图色跃变连续（非硬色块）+ 联合线性平面极佳」的相邻渐变带
+  // 2. 并查集 RAG 归并：
+  //    Pass 0：先对无阶跃平滑跨界连通群做「整体线性 vs 整体径向」模型竞争，
+  //            避免径向聚光灯/光泽球的外环被 Pass 1 单独拆成线性渐变；
+  //    Pass 1：对其余未占用分量做逐对线性渐变带归并；
+  //    Pass 2：检验剩余独立大区的线性 / 径向渐变。
   const parent = new Int32Array(numC);
   for (let i = 0; i < numC; i++) parent[i] = i;
   const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
   const mergedFlag = new Uint8Array(numC);
+  const rootGrad = new Map();
+  const rootRadial = new Map();
+  const radialMembers = new Map();
+  const claimed = new Uint8Array(numC);
 
-  // 按跨界连续性（平均原图色跃变最小优先）与接触长度排序，自平滑处向外连环合并渐变带
+  const acceptRadial = (rf, isMultiRing) => {
+    if (!rf) return false;
+    const minR2 = isMultiRing ? 0.85 : 0.88;
+    const maxRmse = isMultiRing ? 6.2 : 4.8;
+    const minDE = isMultiRing ? 9.5 : 11.5;
+    if (rf.radR2 < minR2 || rf.radRmse > maxRmse || rf.spanDE < minDE) return false;
+    if (rf.radRmse > rf.flatRmse * 0.65) return false;
+    if (rf.radRmse > rf.linRmse * 0.78) return false;
+    return true;
+  };
+
+  // Pass 0：按跨界原图色跃变连续（<= 10.0 RGB）构建无阶跃平滑群，整体竞争线性 vs 径向
+  const smParent = new Int32Array(numC);
+  for (let i = 0; i < numC; i++) smParent[i] = i;
+  const smFind = (x) => { while (smParent[x] !== x) { smParent[x] = smParent[smParent[x]]; x = smParent[x]; } return x; };
+  for (const e of edges.values()) {
+    if (e.len < 10 || (e.jumpSum / e.len) > 10.0) continue;
+    const sa = stats[e.a], sb = stats[e.b];
+    if (sa.n < 20 || sb.n < 20) continue;
+    const la = rgbToLab(sa.sr / sa.n, sa.sg / sa.n, sa.sb / sa.n);
+    const lb = rgbToLab(sb.sr / sb.n, sb.sg / sb.n, sb.sb / sb.n);
+    const pairDE = Math.hypot(la[0] - lb[0], la[1] - lb[1], la[2] - lb[2]);
+    if (pairDE < 2.5 || pairDE > 75) continue;
+    const ra = smFind(e.a), rb = smFind(e.b);
+    if (ra !== rb) smParent[rb] = ra;
+  }
+
+  const smClusters = new Map();
+  for (let i = 0; i < numC; i++) {
+    if (seg.palette[compLabel[i]].transparent) continue;
+    const sr = smFind(i);
+    let cl = smClusters.get(sr);
+    if (!cl) { cl = { comps: new Set(), area: 0, linSt: makeGradStats() }; smClusters.set(sr, cl); }
+    cl.comps.add(i);
+    cl.area += compArea[i];
+    if (stats[i].n > 0) cl.linSt = combineGradStats(cl.linSt, stats[i]);
+  }
+
+  for (const [sr, cl] of smClusters.entries()) {
+    if (cl.comps.size < 2 || cl.area < 140) continue;
+    const linFit = solveLinearGradientFit(cl.linSt);
+    const linOk = !!(linFit && linFit.r2 >= 0.87 && linFit.gradRmse <= 5.5 && linFit.rank2Ratio <= 0.16 && linFit.spanDE >= 8.0 && linFit.gradRmse <= linFit.flatRmse * 0.68);
+    if (linOk) {
+      for (const cid of cl.comps) { parent[cid] = sr; claimed[cid] = 1; }
+      stats[sr] = cl.linSt;
+      mergedFlag[sr] = 1;
+      rootGrad.set(sr, linFit);
+      continue;
+    }
+    const samples = sampleComponentsInterior(comp, cl.comps, srcRgba, srcW, srcH, cl.area);
+    const rf = solveRadialGradientFit(samples, cl.linSt);
+    if (acceptRadial(rf, true)) {
+      for (const cid of cl.comps) { parent[cid] = sr; claimed[cid] = 1; }
+      rootRadial.set(sr, rf);
+      radialMembers.set(sr, cl.comps);
+    }
+  }
+
+  // Pass 1：对未整体归并的剩余分量，按跨界连续性逐对做线性渐变带 RAG 归并
   const edgeList = Array.from(edges.values())
-    .filter(e => e.len >= 12 && (e.jumpSum / e.len) <= 9.5)
+    .filter(e => !claimed[e.a] && !claimed[e.b] && e.len >= 12 && (e.jumpSum / e.len) <= 9.5)
     .sort((a, b) => (a.jumpSum / a.len) - (b.jumpSum / b.len));
 
   for (let round = 0; round < 3; round++) {
@@ -1306,7 +1711,6 @@ function detectAndFitLinearGradients(seg, srcRgba, srcW, srcH) {
       const sa = stats[ra], sb = stats[rb];
       if (sa.n < 28 || sb.n < 28) continue;
 
-      // 确认两区均色差异不是噪声也不是极端高对比（ΔE 介于 4..42）
       const la = rgbToLab(sa.sr / sa.n, sa.sg / sa.n, sa.sb / sa.n);
       const lb = rgbToLab(sb.sr / sb.n, sb.sg / sb.n, sb.sb / sb.n);
       const pairDE = Math.hypot(la[0] - lb[0], la[1] - lb[1], la[2] - lb[2]);
@@ -1325,50 +1729,71 @@ function detectAndFitLinearGradients(seg, srcRgba, srcW, srcH) {
     if (!anyMerged) break;
   }
 
-  // 3. 逐个检查合并后的候选区及独立大区，对真正满足线性渐变门槛的区域生成精确梯度定义
-  const rootGrad = new Map();
+  // Pass 2：检查剩余合并区及独立大区（线性优先，其次单区径向）
   for (let i = 0; i < numC; i++) {
-    if (find(i) !== i) continue;
+    if (claimed[i] || find(i) !== i) continue;
     if (seg.palette[compLabel[i]].transparent) continue;
     const st = stats[i];
     if (st.n < 96) continue;
     const fit = solveLinearGradientFit(st);
-    if (!fit) continue;
-
-    // 严格防误触发门槛：
-    // - 被归并的多带渐变区放宽一点（已过边界连续性检查）
-    // - 独立单区需更高 R² 与更明显感知跨度 ΔE >= 10，彻底避免平涂图 JPEG 压缩噪点误触发
     const minR2 = mergedFlag[i] ? 0.85 : 0.88;
     const maxRmse = mergedFlag[i] ? 5.8 : 4.8;
     const minDE = mergedFlag[i] ? 8.0 : 10.5;
-    if (fit.r2 < minR2 || fit.gradRmse > maxRmse || fit.rank2Ratio > 0.16 || fit.spanDE < minDE) continue;
-    if (fit.gradRmse > fit.flatRmse * 0.68) continue;
-
-    rootGrad.set(i, fit);
+    if (fit && fit.r2 >= minR2 && fit.gradRmse <= maxRmse && fit.rank2Ratio <= 0.16 && fit.spanDE >= minDE && fit.gradRmse <= fit.flatRmse * 0.68) {
+      rootGrad.set(i, fit);
+      continue;
+    }
+    if (!mergedFlag[i] && compArea[i] >= 180) {
+      const fRmse = Math.sqrt(
+        (Math.max(0, st.sr2 - (st.sr * st.sr) / st.n) +
+         Math.max(0, st.sg2 - (st.sg * st.sg) / st.n) +
+         Math.max(0, st.sb2 - (st.sb * st.sb) / st.n)) / (3 * st.n)
+      );
+      if (fRmse >= 5.0) {
+        const singleSet = new Set([i]);
+        const samples = sampleComponentsInterior(comp, singleSet, srcRgba, srcW, srcH, compArea[i]);
+        const rf = solveRadialGradientFit(samples, st);
+        if (acceptRadial(rf, false)) {
+          rootRadial.set(i, rf);
+          radialMembers.set(i, singleSet);
+        }
+      }
+    }
   }
 
-  if (rootGrad.size === 0) return 0;
+  if (rootGrad.size === 0 && rootRadial.size === 0) return { total: 0, linear: 0, radial: 0 };
 
-  // 4. 按实际区域像素在主轴上的真实投影 [tMin, tMax] 精确确定 (x1, y1) -> (x2, y2) 与色标
+  // 4. 按实际区域像素精确计算线性渐变 [tMin, tMax] 与径向渐变全区域半径 R
   const tBounds = new Map();
   for (const r of rootGrad.keys()) tBounds.set(r, { tMin: Infinity, tMax: -Infinity });
+  const rBounds = new Map();
+  for (const r of rootRadial.keys()) rBounds.set(r, { dMax: 0 });
 
   for (let y = 0; y < srcH; y++) {
     const row = y * srcW;
     for (let x = 0; x < srcW; x++) {
       const r = find(comp[row + x]);
       const fit = rootGrad.get(r);
-      if (!fit) continue;
-      const t = (x + 0.5) * fit.ux + (y + 0.5) * fit.uy;
-      const tb = tBounds.get(r);
-      if (t < tb.tMin) tb.tMin = t;
-      if (t > tb.tMax) tb.tMax = t;
+      if (fit) {
+        const t = (x + 0.5) * fit.ux + (y + 0.5) * fit.uy;
+        const tb = tBounds.get(r);
+        if (t < tb.tMin) tb.tMin = t;
+        if (t > tb.tMax) tb.tMax = t;
+        continue;
+      }
+      const rf = rootRadial.get(r);
+      if (rf) {
+        const d = Math.hypot((x + 0.5) - rf.cx, (y + 0.5) - rf.cy);
+        const rb = rBounds.get(r);
+        if (d > rb.dMax) rb.dMax = d;
+      }
     }
   }
 
-  // 为每个渐变区在 seg.palette 中分配独立 label，并写回超采样 seg.labels
+  // 为每个渐变区（线性 / 径向）在 seg.palette 中分配独立 label，并写回超采样 seg.labels
   const rootNewLabel = new Map();
-  let gradCount = 0;
+  let linearCount = 0;
+  let radialCount = 0;
   for (const [r, fit] of rootGrad.entries()) {
     const tb = tBounds.get(r);
     if (!tb || tb.tMax - tb.tMin < 8) continue;
@@ -1391,15 +1816,66 @@ function detectAndFitLinearGradients(seg, srcRgba, srcW, srcH) {
       sourceAlpha: false,
       alpha: 255,
       gradient: {
+        type: 'linear',
         x1, y1, x2, y2,
         stops: [{ offset: 0, rgb: stop0 }, { offset: 1, rgb: stop1 }],
         plane: { R: fit.R, G: fit.G, B: fit.B }
       }
     });
     rootNewLabel.set(r, newLbl);
-    gradCount++;
+    linearCount++;
   }
-  if (gradCount === 0) return 0;
+
+  for (const [r, rf] of rootRadial.entries()) {
+    const rb = rBounds.get(r);
+    const fullR = Math.max(rf.r, rb ? rb.dMax : rf.r);
+    if (fullR < 10) continue;
+    // 用全区域精确半径微调终版色标，保证边缘外延零色差
+    let finalStops = rf.stops;
+    if (fullR > rf.r * 1.03) {
+      const comps = radialMembers.get(r);
+      let area = 0;
+      for (const cid of comps) area += compArea[cid];
+      const samp = sampleComponentsInterior(comp, comps, srcRgba, srcW, srcH, area, 2000);
+      if (rf.stops.length === 3) {
+        const f3 = evalRadialStops3(samp.xs, samp.ys, samp.rs, samp.gs, samp.bs, samp.count, rf.cx, rf.cy, fullR);
+        if (f3) finalStops = f3.stops;
+      } else {
+        const f2 = evalRadialLinear2(samp.xs, samp.ys, samp.rs, samp.gs, samp.bs, samp.count, rf.cx, rf.cy);
+        if (f2) {
+          const clamp255 = v => Math.max(0, Math.min(255, Math.round(v)));
+          finalStops = [
+            { offset: 0, rgb: [clamp255(f2.fR.a0), clamp255(f2.fG.a0), clamp255(f2.fB.a0)] },
+            { offset: 1, rgb: [clamp255(f2.fR.a0 + f2.fR.b1 * fullR), clamp255(f2.fG.a0 + f2.fG.b1 * fullR), clamp255(f2.fB.a0 + f2.fB.b1 * fullR)] }
+          ];
+        }
+      }
+    }
+    const midStop = finalStops.length === 3
+      ? finalStops[1].rgb
+      : [
+          Math.round(0.5 * (finalStops[0].rgb[0] + finalStops[1].rgb[0])),
+          Math.round(0.5 * (finalStops[0].rgb[1] + finalStops[1].rgb[1])),
+          Math.round(0.5 * (finalStops[0].rgb[2] + finalStops[1].rgb[2]))
+        ];
+    const newLbl = seg.palette.length;
+    seg.palette.push({
+      rgb: midStop,
+      transparent: false,
+      sourceAlpha: false,
+      alpha: 255,
+      gradient: {
+        type: 'radial',
+        cx: rf.cx, cy: rf.cy, r: fullR,
+        stops: finalStops
+      }
+    });
+    rootNewLabel.set(r, newLbl);
+    radialCount++;
+  }
+
+  const gradCount = linearCount + radialCount;
+  if (gradCount === 0) return { total: 0, linear: 0, radial: 0 };
 
   // 收集每个合并渐变组涵盖的原始标签集合，确保超采样像素级内缝被完整重写（零碎条）
   const rootLabelSet = new Map();
@@ -1446,7 +1922,7 @@ function detectAndFitLinearGradients(seg, srcRgba, srcW, srcH) {
     }
   }
   compactPalette(seg);
-  return gradCount;
+  return { total: gradCount, linear: linearCount, radial: radialCount };
 }
 
 /* ==================== 5. 交汇点切分共享边界图（BoundaryGraph） ==================== */
@@ -1661,14 +2137,33 @@ function createSnapper(seg, srcRgba, srcW, srcH, strippedBgRgb = null) {
         invLen2 = 1 / len2;
       }
 
-      const gradL = L !== OUTSIDE && seg.palette[L] && seg.palette[L].gradient ? seg.palette[L].gradient.plane : null;
-      const gradR = R !== OUTSIDE && seg.palette[R] && seg.palette[R].gradient ? seg.palette[R].gradient.plane : null;
+      const gradL = L !== OUTSIDE && seg.palette[L] && seg.palette[L].gradient ? seg.palette[L].gradient : null;
+      const gradR = R !== OUTSIDE && seg.palette[R] && seg.palette[R].gradient ? seg.palette[R].gradient : null;
       const hasGradSide = !isAlpha && (gradL || gradR);
-      const evalPlane = (pl, qx, qy) => [
-        Math.max(0, Math.min(255, pl.R.dx * qx + pl.R.dy * qy + pl.R.c0)),
-        Math.max(0, Math.min(255, pl.G.dx * qx + pl.G.dy * qy + pl.G.c0)),
-        Math.max(0, Math.min(255, pl.B.dx * qx + pl.B.dy * qy + pl.B.c0))
-      ];
+      const evalGrad = (gr, qx, qy) => {
+        if (gr.type === 'radial') {
+          let t = Math.hypot(qx - gr.cx, qy - gr.cy) / Math.max(1e-6, gr.r);
+          if (t > 1) t = 1;
+          const st = gr.stops;
+          if (st.length === 3) {
+            const tm = st[1].offset || 0.5;
+            if (t <= tm) {
+              const f = t / Math.max(1e-6, tm), o = 1 - f;
+              return [st[0].rgb[0] * o + st[1].rgb[0] * f, st[0].rgb[1] * o + st[1].rgb[1] * f, st[0].rgb[2] * o + st[1].rgb[2] * f];
+            }
+            const f = (t - tm) / Math.max(1e-6, 1 - tm), o = 1 - f;
+            return [st[1].rgb[0] * o + st[2].rgb[0] * f, st[1].rgb[1] * o + st[2].rgb[1] * f, st[1].rgb[2] * o + st[2].rgb[2] * f];
+          }
+          const o = 1 - t;
+          return [st[0].rgb[0] * o + st[1].rgb[0] * t, st[0].rgb[1] * o + st[1].rgb[1] * t, st[0].rgb[2] * o + st[1].rgb[2] * t];
+        }
+        const pl = gr.plane;
+        return [
+          Math.max(0, Math.min(255, pl.R.dx * qx + pl.R.dy * qy + pl.R.c0)),
+          Math.max(0, Math.min(255, pl.G.dx * qx + pl.G.dy * qy + pl.G.c0)),
+          Math.max(0, Math.min(255, pl.B.dx * qx + pl.B.dy * qy + pl.B.c0))
+        ];
+      };
       const baseA = L === OUTSIDE ? strippedBgRgb : means[L];
       const baseB = R === OUTSIDE ? strippedBgRgb : means[R];
 
@@ -1679,8 +2174,8 @@ function createSnapper(seg, srcRgba, srcW, srcH, strippedBgRgb = null) {
           return leftTrans ? al : 1 - al;
         }
         if (hasGradSide) {
-          const ca = gradL ? evalPlane(gradL, qx, qy) : baseA;
-          const cb = gradR ? evalPlane(gradR, qx, qy) : baseB;
+          const ca = gradL ? evalGrad(gradL, qx, qy) : baseA;
+          const cb = gradR ? evalGrad(gradR, qx, qy) : baseB;
           const dd0 = cb[0] - ca[0], dd1 = cb[1] - ca[1], dd2 = cb[2] - ca[2];
           const l2 = dd0 * dd0 + dd1 * dd1 + dd2 * dd2;
           if (l2 < 100) return 0.5;
@@ -3390,9 +3885,15 @@ function vectorImageToSvg(img, opts = {}) {
       const stopsXml = g.stops
         .map(st => `<stop offset="${Math.round(st.offset * 100)}%" stop-color="${rgbToHex(st.rgb)}"/>`)
         .join('');
-      gradDefs.push(
-        `<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${formatNum(g.x1, 2)}" y1="${formatNum(g.y1, 2)}" x2="${formatNum(g.x2, 2)}" y2="${formatNum(g.y2, 2)}">${stopsXml}</linearGradient>`
-      );
+      if (g.type === 'radial') {
+        gradDefs.push(
+          `<radialGradient id="${gid}" gradientUnits="userSpaceOnUse" cx="${formatNum(g.cx, 2)}" cy="${formatNum(g.cy, 2)}" r="${formatNum(g.r, 2)}">${stopsXml}</radialGradient>`
+        );
+      } else {
+        gradDefs.push(
+          `<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${formatNum(g.x1, 2)}" y1="${formatNum(g.y1, 2)}" x2="${formatNum(g.x2, 2)}" y2="${formatNum(g.y2, 2)}">${stopsXml}</linearGradient>`
+        );
+      }
       const strokeAttr = strokeWidth > 0
         ? ` stroke="url(#${gid})" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
         : '';
@@ -3431,9 +3932,9 @@ function deriveParams(w, h, upscale, opts) {
     else if (quality === 'low') { area = 60; tol = 1.4; smooth = 4; }
     else { area = 20; tol = 0.9; smooth = 3; }
   } else {
-    if (quality === 'high') { area = 3.5; tol = 0.42; smooth = 2.5; }
-    else if (quality === 'low') { area = 24; tol = 1.05; smooth = 4.5; }
-    else { area = 9; tol = 0.62; smooth = 3.2; }
+    if (quality === 'high') { area = 3.5; tol = 0.36; smooth = 2.5; }
+    else if (quality === 'low') { area = 24; tol = 0.95; smooth = 4.5; }
+    else { area = 9; tol = 0.53; smooth = 3.2; }
   }
 
   if (kind === 'art_flat') { area *= 0.5; tol *= 1.8; smooth += 1; }
@@ -3572,11 +4073,11 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
     }
   }
 
-  let gradientCount = 0;
+  let gradStats = { total: 0, linear: 0, radial: 0 };
   if (params.fitGradients && !opts.palette) {
-    onProgress?.(56, '识别与拟合线性渐变');
+    onProgress?.(56, '识别与拟合线性 / 径向渐变');
     await maybeYield();
-    gradientCount = detectAndFitLinearGradients(seg, srcClean, width, height);
+    gradStats = detectAndFitGradients(seg, srcClean, width, height);
   }
 
   onProgress?.(64, '构建共享边界拓扑');
@@ -3607,7 +4108,7 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
   const layout = opts.layout === 'stacked' ? 'stacked' : 'cutout';
   const strokeWidth = opts.strokeWidth !== undefined
     ? Number(opts.strokeWidth)
-    : (layout === 'cutout' && opts.strokeComp ? 0.35 : 0);
+    : (layout === 'cutout' && opts.strokeComp ? 0.20 : 0);
 
   const svg = vectorImageToSvg(vecImg, {
     layout,
@@ -3620,7 +4121,9 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
   return {
     svg,
     colors: seg.palette.filter(e => !e.transparent).length,
-    gradients: gradientCount,
+    gradients: gradStats.total,
+    linearGradients: gradStats.linear,
+    radialGradients: gradStats.radial,
     chains: graph.chains.length,
     shapes: vecImg.shapes.length,
     upscale: up,

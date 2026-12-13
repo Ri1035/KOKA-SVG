@@ -187,4 +187,44 @@ const ok = (cond, msg) => {
   ok(pathCount <= 2, `相邻渐变带无碎条合并为精简路径（实测 ${pathCount} 路径）`);
 }
 
+/* 6. v9.9 径向渐变球体自动识别与拟合（<radialGradient>），精确圆心 + 4 段正圆 */
+{
+  const w = 220, h = 220;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let r = 255, g = 255, b = 255;
+      const dist = Math.hypot(x - 110, y - 110) - 82;
+      const cov = Math.max(0, Math.min(1, 0.5 - dist));
+      if (cov > 0) {
+        const t = Math.min(1, Math.hypot(x - 90, y - 84) / 112);
+        let gr, gg, gb;
+        if (t <= 0.42) {
+          const f = t / 0.42;
+          gr = 255 * (1 - f) + 56 * f;
+          gg = 255 * (1 - f) + 189 * f;
+          gb = 255 * (1 - f) + 248 * f;
+        } else {
+          const f = (t - 0.42) / 0.58;
+          gr = 56 * (1 - f) + 30 * f;
+          gg = 189 * (1 - f) + 58 * f;
+          gb = 248 * (1 - f) + 138 * f;
+        }
+        r = Math.round(255 * (1 - cov) + gr * cov);
+        g = Math.round(255 * (1 - cov) + gg * cov);
+        b = Math.round(255 * (1 - cov) + gb * cov);
+      }
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255;
+    }
+  }
+  const rRes = await vectorizePrecision(rgba, w, h, {
+    kind: 'art_blended', quality: 'medium', layout: 'cutout',
+    dropWhiteBg: true, fitGradients: true, yieldUI: false
+  });
+  ok(rRes.radialGradients >= 1 && rRes.svg.includes('<radialGradient '),
+    `3D 偏心光泽球成功拟合原生 <radialGradient>（rad=${rRes.radialGradients}）`);
+  ok(!rRes.svg.includes('<linearGradient '), '径向渐变未被线性模型错误拆带');
+}
+
 process.exit(fail ? 1 : 0);

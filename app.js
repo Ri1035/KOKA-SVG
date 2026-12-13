@@ -837,7 +837,7 @@ const PRESETS = {
     balanced: { name: '默认均衡', desc: '抗锯齿解混 · 亚像素共享边界', opts: { kind: 'art_blended', quality: 'medium', layout: 'cutout', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
     cartoon:  { name: '卡通插画', desc: '保护浅色云朵、高光与小按钮', opts: { kind: 'art_blended', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.9, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
     minimal:  { name: '极简少节点', desc: '极致压缩节点 · 轮廓更圆润', opts: { kind: 'art_blended', quality: 'low', layout: 'cutout', numColors: 0, toleranceScale: 1.35, smoothing: 1.3, cornerAngle: 115, minArea: 0, aaRejection: 'aggressive', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
-    detail:   { name: '高保真细节', desc: '保留渐变色阶与丰富层次', opts: { kind: 'photo', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.85, smoothing: 0.85, cornerAngle: 125, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
+    detail:   { name: '高保真细节', desc: '保留细微高光、渐变与丰富层次', opts: { kind: 'art_blended', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.85, smoothing: 0.85, cornerAngle: 125, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
     stacked:  { name: '分层叠加', desc: '完整色块叠层 · 拖拽不露白缝', opts: { kind: 'art_blended', quality: 'medium', layout: 'stacked', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
     flat:     { name: '硬边扁平', desc: '无抗锯齿像素图与纯平图标', opts: { kind: 'art_flat', quality: 'medium', layout: 'cutout', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'none', cleanLines: 1, fitCircles: 1, fitGradients: 0 } }
   },
@@ -1666,7 +1666,7 @@ async function runVectorize(force) {
         svgText = await svgoOptimize(svgText, {
           multipass: true,
           floatPrecision: isPrecision ? 2 : 3,
-          plugins: [{ name: 'preset-default', params: { overrides: { removeViewBox: false } } }]
+          plugins: ['preset-default']
         });
         svgoMs = performance.now() - t1;
       } catch (e) {
@@ -2818,13 +2818,22 @@ $('#run3').addEventListener('click', async () => {
     if (useSvgo) {
       prog.stage(60, 'SVGO 优化');
       try {
+        const svgoOverrides = {};
+        if (!meta) {
+          svgoOverrides.removeMetadata = false;
+          svgoOverrides.removeComments = false;
+          svgoOverrides.removeDesc = false;
+        }
+        if (!empty) {
+          svgoOverrides.removeEmptyContainers = false;
+        }
+        const svgoPlugins = Object.keys(svgoOverrides).length
+          ? [{ name: 'preset-default', params: { overrides: svgoOverrides } }]
+          : ['preset-default'];
         out = await svgoOptimize(out, {
           multipass: true,
           floatPrecision: precision,
-          plugins: [{
-            name: 'preset-default',
-            params: { overrides: { removeViewBox: false, removeTitle: !meta, removeDesc: !meta } }
-          }]
+          plugins: svgoPlugins
         });
       } catch (e) {
         console.warn('SVGO 失败，回退本地优化', e);
@@ -3193,7 +3202,7 @@ $('#matteKeyMode').addEventListener('click', e => {
   });
 
 $('#mReset').addEventListener('click', () => {
-  const defs = { mTol: 30, mSoft: 18, mErode: 1, mFeather: 1, mDespill: 60, mDespeckle: 12 };
+  const defs = { mTol: 28, mSoft: 16, mErode: 1, mFeather: 0, mDespill: 70, mDespeckle: 12 };
   Object.entries(defs).forEach(([id, v]) => {
     $('#' + id).value = v;
     $('#' + id).dispatchEvent(new Event('input'));
@@ -3737,7 +3746,7 @@ if ($('#iconBatchBar')) {
           try {
             sqSvg = await svgoOptimize(sqSvg, {
               multipass: true, floatPrecision: 2,
-              plugins: [{ name: 'preset-default', params: { overrides: { removeViewBox: false, cleanupIds: false } } }]
+              plugins: [{ name: 'preset-default', params: { overrides: { cleanupIds: false } } }]
             });
           } catch {}
           entries.push({ name: `${uniq}/${uniq}.svg`, bytes: sqSvg });
@@ -3848,7 +3857,7 @@ async function ensureIconSvg(opts) {
     svgText = await svgoOptimize(svgText, {
       multipass: true,
       floatPrecision: 2,
-      plugins: [{ name: 'preset-default', params: { overrides: { removeViewBox: false, cleanupIds: false } } }]
+      plugins: [{ name: 'preset-default', params: { overrides: { cleanupIds: false } } }]
     });
   } catch (e) {
     console.warn('图标 SVG 压缩跳过', e);
@@ -4018,7 +4027,7 @@ $('#iReset').addEventListener('click', () => {
   $('#iPlateColorRow').classList.add('hidden');
   $('#iKeepInnerWhite').checked = true;
   $('#iForceMatte').checked = false;
-  const defs = { iTol: 30, iErode: 1, iDespill: 60, iPad: 8, iRadius: 0, iSoft: 18, iFeather: 1, iDespeckle: 12 };
+  const defs = { iTol: 28, iErode: 1, iDespill: 70, iPad: 8, iRadius: 0, iSoft: 16, iFeather: 0, iDespeckle: 12 };
   Object.entries(defs).forEach(([id, v]) => {
     $('#' + id).value = v;
     $('#' + id).dispatchEvent(new Event('input'));

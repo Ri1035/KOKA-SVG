@@ -1387,11 +1387,11 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
               <span id="matteSwatch" style="width:32px;height:24px;border-radius:var(--r-sm);background:#fff;box-shadow:var(--clay-pressed);flex:none"></span>
               <output id="matteKeyV">—</output>
             </div>
-            <div class="row"><label for="mTol">颜色容差</label><input type="range" id="mTol" min="0" max="120" value="30"><output id="mTolV">30</output></div>
-            <div class="row"><label for="mSoft">边缘软度</label><input type="range" id="mSoft" min="0" max="60" value="18"><output id="mSoftV">18</output></div>
+            <div class="row"><label for="mTol">颜色容差</label><input type="range" id="mTol" min="0" max="120" value="28"><output id="mTolV">28</output></div>
+            <div class="row"><label for="mSoft">边缘软度</label><input type="range" id="mSoft" min="0" max="60" value="16"><output id="mSoftV">16</output></div>
             <div class="row"><label for="mErode">边缘收缩 <span class="hint">去白边</span></label><input type="range" id="mErode" min="0" max="3" value="1"><output id="mErodeV">1</output></div>
-            <div class="row"><label for="mFeather">羽化</label><input type="range" id="mFeather" min="0" max="4" value="1"><output id="mFeatherV">1</output></div>
-            <div class="row"><label for="mDespill">去色溢出</label><input type="range" id="mDespill" min="0" max="100" value="60"><output id="mDespillV">60</output></div>
+            <div class="row"><label for="mFeather">羽化</label><input type="range" id="mFeather" min="0" max="4" value="0"><output id="mFeatherV">0</output></div>
+            <div class="row"><label for="mDespill">去色溢出</label><input type="range" id="mDespill" min="0" max="100" value="70"><output id="mDespillV">70</output></div>
             <div class="row"><label for="mDespeckle">去噪强度</label><input type="range" id="mDespeckle" min="0" max="200" value="12"><output id="mDespeckleV">12</output></div>
             <button class="toggle" id="mReset" type="button" style="margin-top:8px">恢复默认参数</button>
             </div>
@@ -1497,8 +1497,8 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
 
           <div class="mode-pane" data-mpane="post" id="foldPost3">
             <label class="row" style="cursor:pointer">
-              <input type="checkbox" id="mergeOn3" checked>
-              <span style="flex:1;font-weight:600;font-size:12.5px">同色路径合并</span>
+              <input type="checkbox" id="mergeOn3">
+              <span style="flex:1;font-weight:600;font-size:12.5px">同色路径合并 <span class="hint">有损几何</span></span>
             </label>
             <div class="row" id="mergeTolRow3">
               <label for="mergeTol3">锚点简化容差 <span class="hint">px</span></label>
@@ -1506,7 +1506,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
               <output id="mergeTolV3">0.50</output>
             </div>
             <label class="row" style="cursor:pointer">
-              <input type="checkbox" id="fragOn3" checked>
+              <input type="checkbox" id="fragOn3">
               <span style="flex:1;font-weight:600;font-size:12.5px">碎块清理</span>
             </label>
             <div class="row" id="fragRow3">
@@ -1516,8 +1516,8 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             </div>
             <div class="row" style="margin-bottom:0">
               <label for="smoothEdge3">边缘平滑</label>
-              <input type="range" id="smoothEdge3" min="0" max="3" value="1">
-              <output id="smoothEdgeV3">轻度</output>
+              <input type="range" id="smoothEdge3" min="0" max="3" value="0">
+              <output id="smoothEdgeV3">关闭</output>
             </div>
             <div class="hint hidden" id="mergeStatus3" style="margin-top:10px"></div>
           </div>
@@ -1581,9 +1581,9 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             <div class="hint hidden" id="iconAiHint" style="margin:-4px 0 10px">AI 复杂抠图：首次从 R2 拉取约 42 MB（本地永久缓存），纯本地推理不上传图片</div>
 
             <div id="iconMatteOpts">
-              <div class="row"><label for="iTol">颜色容差</label><input type="range" id="iTol" min="0" max="100" value="30"><output id="iTolV">30</output></div>
+              <div class="row"><label for="iTol">颜色容差</label><input type="range" id="iTol" min="0" max="100" value="28"><output id="iTolV">28</output></div>
               <div class="row"><label for="iErode">边缘收缩 <span class="hint">去白边</span></label><input type="range" id="iErode" min="0" max="3" value="1"><output id="iErodeV">1</output></div>
-              <div class="row"><label for="iDespill">去色溢出</label><input type="range" id="iDespill" min="0" max="100" value="60"><output id="iDespillV">60</output></div>
+              <div class="row"><label for="iDespill">去色溢出</label><input type="range" id="iDespill" min="0" max="100" value="70"><output id="iDespillV">70</output></div>
             </div>
 
             <div class="sub-lbl"><span>1:1 正方形构图</span><span class="hint">不拉伸不变形</span></div>
@@ -1655,8 +1655,8 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             </div>
 
             <div class="sub-lbl"><span>去白底精细参数</span></div>
-            <div class="row"><label for="iSoft">边缘软度</label><input type="range" id="iSoft" min="0" max="60" value="18"><output id="iSoftV">18</output></div>
-            <div class="row"><label for="iFeather">边缘羽化</label><input type="range" id="iFeather" min="0" max="4" value="1"><output id="iFeatherV">1</output></div>
+            <div class="row"><label for="iSoft">边缘软度</label><input type="range" id="iSoft" min="0" max="60" value="16"><output id="iSoftV">16</output></div>
+            <div class="row"><label for="iFeather">边缘羽化</label><input type="range" id="iFeather" min="0" max="4" value="0"><output id="iFeatherV">0</output></div>
             <div class="row"><label for="iDespeckle">去噪强度</label><input type="range" id="iDespeckle" min="0" max="200" value="12"><output id="iDespeckleV">12</output></div>
             <label class="row" style="cursor:pointer">
               <input type="checkbox" id="iKeepInnerWhite" checked>

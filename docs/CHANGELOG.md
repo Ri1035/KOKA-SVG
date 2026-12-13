@@ -4,6 +4,23 @@
 > （例：第 10 版 = `v1.0`，第 20 版 = `v2.0`，第 43 版 = `v4.3`）；**不出现三段式版本号**。
 > 2026-10-08 已按此规则对全部历史条目统一重编号。
 
+## [10.1] - 2026-12-14
+
+### 轻量 AI 2× 高清修复外挂（R2 自托管）+ ORT 1.22.0 WebGPU 硬件加速
+
+基于实图压缩盲测选型（见 [`PLAN_AI_UPSCALE_V101.md`](./PLAN_AI_UPSCALE_V101.md)），为低清小图与高压缩 JPEG 引入浏览器端按需 AI 2× 超分去噪前处理外挂，并将底层 ONNX 运行时升级至支持 WebGPU 加速的 `onnxruntime-web@1.22.0`：
+
+- **三模型实图盲测选型与 Cloudflare R2 托管（`vectorkit-models`）**：
+  - 在 `354×326 JPEG q=0.52` 压缩宇航员猫与干净低清小图上盲测对比 `2x-spanx2-ch48`（1.58 MB）、`2xNomosUni_compact_otf_medium`（2.30 MB，SRVGGNetCompact · CC-BY-4.0）与 `upscalerjs-esrgan-medium-x2`（2.66 MB）；
+  - `2xNomosUni_compact_otf_medium` 全面胜出：压缩图超分 PSNR **`29.39 dB`**（高于双三次 `27.58 dB` 达 **`+1.81 dB`**），矢量化后 SVG 还原度 **`24.02 → 26.26 dB（+2.24 dB）`**、白底蚊式噪点彻底清除、路径命令数较 `spanx2` 减半；干净 PNG 354×326 同样带来 **`+2.01 dB`** SVG 提升；
+  - 托管至 R2 `ai-upscale/v1/2xNomosUni_compact_otf_medium.onnx` 与 `ai-runtime/v2/`（`onnxruntime-web@1.22.0` WebGPU JSEP + WASM SIMD 双包），保持 `Cache-Control: public, max-age=31536000, immutable` 与首屏 0 字节按需加载。
+- **共享双后端 AI 运行时（[`ai-runtime.js`](../ai-runtime.js)）与抠图加速（[`ai-matte.js`](../ai-matte.js)）**：
+  - 统一管理 `detectWebGpuSupport()`、`loadOrtRuntime()`、`createOrtSession()`（WebGPU 优先、算子不支持自动静默回退单线程 WASM SIMD）与 `Cache Storage`（`vk-ai-models-v1`）统一缓存清理；
+  - 2× 超分在 WebGPU 下提速 **`6.9×`**（128×128 仅 **`170 ms`**，354×326 约 **`1.5 s`**）；`IS-Net q8` 升级至 ORT 1.22.0 WASM SIMD 后推理耗时由 `13.6 s` 降至约 `10.1 s`（提速 **`~26%`**），且完整保留旧模型 URL 缓存命中。
+- **分块透明保真超分引擎（[`ai-upscale.js`](../ai-upscale.js)）与 Tab 1 / Tab 5 无缝接入**：
+  - 自动分块重叠裁剪（256/192 px 块 + 16 px 重叠，防 OOM、零拼接缝）、透明 PNG 边缘色彩外溢填充 `bleedTransparentRgb`（防透明图边缘黑边）与 2× 透明通道保真合成，且每块 `finally` 及时 `dispose()` 张量防显存泄漏；
+  - Tab 1「位图→矢量」快捷区与 Tab 5「图标生成」新增「AI 高清修复 ×2」开关，同图结果自动内存缓存复用（切预设/调图标参数 0 ms 复算），Tab 1 智能推荐对低清小图/高压缩 JPEG 自动提示开启；新增 [`scripts/verify-ai-upscale.mjs`](../scripts/verify-ai-upscale.mjs) 单元测试并纳入 `npm test`。
+
 ## [10.0] - 2026-12-14
 
 ### 全项目深度审查、内存泄漏修复与里程碑正式发行

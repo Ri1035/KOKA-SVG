@@ -849,7 +849,7 @@ const S1 = {
   imageData: null, file: null, srcUrl: '', outUrl: '', svgUrl: '', wireUrl: '',
   engine: 'precision', preset: 'balanced', template: 'daily',
   svg: '', rawSvgBeforeRemap: '', outBlob: null, outName: '', w: 0, h: 0,
-  lastKey: '', lastResult: null,
+  lastKey: '', lastResult: null, aiUpscaled: null,
   palette: [], customPalette: null, transparentColors: [], colorRemap: {}, palEditIdx: -1,
   viewMode: 'side', zoom: 1, panX: 0, panY: 0, splitPos: 0.5
 };
@@ -1453,10 +1453,11 @@ async function runVectorize(force) {
     const wantSvgo = $('#svgoOn').checked;
     const preOpts = collectPreOptions();
     const post1 = collectPostOptions(1);
+    const wantAiUpscale = !!($('#aiUpscale1') && $('#aiUpscale1').checked);
     const isPrecision = S1.engine === 'precision';
     const key = JSON.stringify({
       e: S1.engine, o: options, s: wantSvgo,
-      p: preOpts, q: post1,
+      p: preOpts, q: post1, au: wantAiUpscale,
       cp: isPrecision ? S1.customPalette : null,
       tc: isPrecision ? S1.transparentColors : null,
       w: S1.w, h: S1.h, f: S1.file && S1.file.name
@@ -1469,38 +1470,65 @@ async function runVectorize(force) {
       return;
     }
 
+    /* 可选外挂：AI 2× 超分去噪清晰化（2.3 MB R2 轻量模型，WebGPU 优先加速，同图结果缓存复用） */
+    let workSource = S1.imageData;
+    let aiUpMeta = null;
+    if (wantAiUpscale) {
+      if (S1.aiUpscaled && S1.aiUpscaled.imageData) {
+        aiUpMeta = S1.aiUpscaled;
+        workSource = aiUpMeta.imageData;
+      } else {
+        prog.stage(8, '准备 AI 高清修复模型');
+        const { upscaleImageAi } = await import('./ai-upscale.js');
+        aiUpMeta = await upscaleImageAi(S1.imageData, {
+          onProgress: (p, label) => prog.stage(Math.min(34, Math.max(6, Math.round(p * 0.34))), label)
+        });
+        S1.aiUpscaled = aiUpMeta;
+        workSource = aiUpMeta.imageData;
+        refreshAiModelStatus();
+      }
+    }
+
     /* 图像预处理：
-       - 精绘亚像素引擎自带预乘 Alpha 超采样与抗锯齿解混，直接吃原图原始梯度（仅遵循尺寸上限）；
+       - 精绘亚像素引擎自带预乘 Alpha 超采样与抗锯齿解混，直接吃原图/AI 修复图原始梯度（仅遵循尺寸上限）；
        - VTracer / Potrace / ImageTracer 走传统预处理（降采样/×2 上采样/去噪/色数压制）。 */
-    prog.stage(14, isPrecision ? '准备原始梯度图' : '图像预处理');
-    let pw = S1.w, ph = S1.h, rgba;
+    const baseStage = wantAiUpscale ? 36 : 14;
+    prog.stage(baseStage, isPrecision ? '准备原始梯度图' : '图像预处理');
+    let pw = workSource.width, ph = workSource.height, rgba;
     let upsampled = 0, bgShift = null, protectedEls = null;
     if (isPrecision) {
       $(PRE_UI.status).classList.add('hidden');
-      const capped = preOpts.maxSide ? resizeImageDataMaxSide(S1.imageData, preOpts.maxSide) : S1.imageData;
+      const capLimit = aiUpMeta && preOpts.maxSide ? Math.max(preOpts.maxSide, 1920) : preOpts.maxSide;
+      const capped = capLimit ? resizeImageDataMaxSide(workSource, capLimit) : workSource;
       pw = capped.width;
       ph = capped.height;
       rgba = new Uint8Array(capped.data);
+      if (aiUpMeta && pw > S1.w) upsampled = pw / Math.max(1, S1.w);
     } else if (preOpts.active) {
       await yieldFrame();
-      const pre = preprocess(S1.imageData, {
-        ...preOpts,
+      const effPre = aiUpMeta
+        ? { ...preOpts, upsample: false, upsampleFactor: 1, maxSide: preOpts.maxSide ? Math.max(preOpts.maxSide, 1920) : 0 }
+        : preOpts;
+      const pre = preprocess(workSource, {
+        ...effPre,
         protectElements: true,        // 方案 E：保护被引擎吞掉的前景小元素（眼白/高光）
-        onProgress: (p, label) => prog.stage(10 + Math.round(p * 0.14), label)
+        onProgress: (p, label) => prog.stage(baseStage + Math.round(p * 0.12), label)
       });
       showPreStatus(pre.stats);
       pw = pre.stats.width;
       ph = pre.stats.height;
-      upsampled = pre.stats.upsampled || 0;
+      upsampled = aiUpMeta && pw > S1.w ? (pw / Math.max(1, S1.w)) : (pre.stats.upsampled || 0);
       bgShift = pre.stats.bgShift || null;
       protectedEls = pre.stats.protectedElements || null;
       rgba = new Uint8Array(pre.imageData.data);
     } else {
       $(PRE_UI.status).classList.add('hidden');
-      rgba = new Uint8Array(S1.imageData.data);
+      rgba = new Uint8Array(workSource.data);
+      if (aiUpMeta && pw > S1.w) upsampled = pw / Math.max(1, S1.w);
     }
 
-    prog.stage(22, isPrecision ? '精绘亚像素引擎' : '加载引擎');
+    const vecStage = wantAiUpscale ? 42 : 22;
+    prog.stage(vecStage, isPrecision ? '精绘亚像素引擎' : '加载引擎');
     const t0 = performance.now();
     let svgText = '';
     let precMeta = null;
@@ -1517,12 +1545,12 @@ async function runVectorize(force) {
           transparentColors: S1.transparentColors.length ? S1.transparentColors : undefined,
           dropWhiteBg: S1.transparentColors.length ? false : post1.dropBg,
           strokeComp: post1.strokeComp,
-          onProgress: (p, label) => prog.stage(22 + Math.round(p * 0.64), label)
+          onProgress: (p, label) => prog.stage(vecStage + Math.round(p * (0.86 - vecStage / 100)), label)
         }
       });
       svgText = precMeta.svg;
     } else {
-      prog.stage(36, '图像分析');
+      prog.stage(Math.max(vecStage + 8, 36), '图像分析');
       svgText = await vectorize({ engine: S1.engine, rgba, w: pw, h: ph, options });
     }
     prog.stage(86, '矢量化');
@@ -1700,6 +1728,10 @@ async function runVectorize(force) {
     renderPaletteBar();
     {
       const parts = [];
+      if (aiUpMeta) {
+        const epTag = aiUpMeta.backend === 'webgpu' ? 'WebGPU' : 'WASM';
+        parts.push(`AI ×2（${epTag} ${Math.round(aiUpMeta.ms)}ms）`);
+      }
       if (isPrecision && precMeta) {
         let gTag = '';
         if (precMeta.gradients) {
@@ -1780,7 +1812,7 @@ const EMPTY_STAGE_ARGS = {
 function clearS1() {
   revoke(S1.srcUrl); revoke(S1.svgUrl); revoke(S1.wireUrl);
   S1.imageData = null; S1.file = null; S1.srcUrl = ''; S1.svgUrl = ''; S1.wireUrl = '';
-  S1.svg = ''; S1.rawSvgBeforeRemap = ''; S1.outBlob = null; S1.lastKey = '';
+  S1.svg = ''; S1.rawSvgBeforeRemap = ''; S1.outBlob = null; S1.lastKey = ''; S1.aiUpscaled = null;
   S1.palette = []; S1.customPalette = null; S1.transparentColors = []; S1.colorRemap = {}; S1.palEditIdx = -1;
   S1.viewMode = 'side'; S1.zoom = 1; S1.panX = 0; S1.panY = 0; S1.splitPos = 0.5;
   renderPaletteBar();
@@ -1809,6 +1841,7 @@ const onFile1 = async file => {
     S1.file = file;
     S1.outName = stripExt(file.name) + '.svg';
     S1.lastKey = '';
+    S1.aiUpscaled = null;
     S1.palette = []; S1.customPalette = null; S1.transparentColors = []; S1.colorRemap = {}; S1.palEditIdx = -1;
     S1.rawSvgBeforeRemap = '';
     S1.zoom = 1; S1.panX = 0; S1.panY = 0;
@@ -2161,7 +2194,16 @@ function updateRecommendation() {
   meta.push('采样 ' + a.sampled + ' px');
   $('#recoType').textContent = '检测到：' + (TYPE_LABELS[a.type] || a.type);
   $('#recoMeta').textContent = meta.join(' · ');
-  $('#recoReason').textContent = reco.reason;
+  let reasonText = reco.reason;
+  const maxS = Math.max(S1.w || 0, S1.h || 0), minS = Math.min(S1.w || 0, S1.h || 0);
+  const fName = S1.file ? S1.file.name : '';
+  const fBytes = S1.file ? S1.file.size : 0;
+  const suggestAiUp = (maxS > 0 && (maxS <= 480 || minS <= 320)) ||
+    (maxS <= 960 && /\.jpe?g$/i.test(fName) && fBytes > 0 && (fBytes / Math.max(1, S1.w * S1.h)) < 0.48);
+  if (suggestAiUp && !($('#aiUpscale1') && $('#aiUpscale1').checked)) {
+    reasonText += ' 原图偏小或有压缩噪点，建议勾选下方「AI 高清修复 ×2」再转换。';
+  }
+  $('#recoReason').textContent = reasonText;
   const btn = $('#recoApply');
   btn.querySelector('.p1').textContent = '套用：' + tpl.name;
   btn.onclick = () => applyTemplate(tpl);
@@ -2178,6 +2220,7 @@ $('#advToggle').addEventListener('click', () => {
 
 $('#run1').addEventListener('click', () => runVectorize(!!S1.svg));
 $('#svgoOn').addEventListener('change', () => { S1.lastKey = ''; });
+if ($('#aiUpscale1')) $('#aiUpscale1').addEventListener('change', () => { S1.lastKey = ''; });
 
 $('#viewSeg').addEventListener('click', e => {
   const b = e.target.closest('button[data-view]');
@@ -2938,20 +2981,33 @@ function composeMatte(imageData) {
 
 async function refreshAiModelStatus() {
   try {
-    const { isAiModelCached } = await import('./ai-matte.js');
-    const cached = await isAiModelCached();
+    const [{ isAiModelCached }, { isAiUpscaleCached }, { detectWebGpuSupport }] = await Promise.all([
+      import('./ai-matte.js'),
+      import('./ai-upscale.js'),
+      import('./ai-runtime.js')
+    ]);
+    const [matteCached, upCached, hasWebGpu] = await Promise.all([
+      isAiModelCached(),
+      isAiUpscaleCached(),
+      detectWebGpuSupport()
+    ]);
     const st = $('#aiModelStatus');
     if (st) {
-      st.textContent = cached
-        ? '✓ 模型已缓存在本地浏览器，无需重复下载'
+      st.textContent = matteCached
+        ? '✓ IS-Net 模型已缓存在本地浏览器，无需重复下载'
         : '按需从 Cloudflare R2 加载 · 首次约 42 MB 后永久本地缓存';
     }
     const hint5 = $('#iconAiHint');
     if (hint5) {
-      hint5.textContent = cached
+      hint5.textContent = matteCached
         ? 'AI 复杂抠图（IS-Net · 模型已缓存在本地浏览器，纯本地推理不上传图片）'
         : 'AI 复杂抠图：首次从 R2 拉取约 42 MB（本地永久缓存），纯本地推理不上传图片';
     }
+    const epTag = hasWebGpu ? 'WebGPU' : 'WASM';
+    const b1 = $('#aiUpscaleBadge1');
+    if (b1) b1.textContent = upCached ? `已缓存 · ${epTag}` : `2.3 MB · ${epTag}`;
+    const b5 = $('#aiUpscaleBadge5');
+    if (b5) b5.textContent = upCached ? `已缓存 · ${epTag}` : `2.3 MB · ${epTag}`;
   } catch {}
 }
 
@@ -3175,7 +3231,7 @@ function makeMatteDemo() {
 
 const S5 = {
   file: null, isSvg: false, svgText: '', svgRenderW: 0,
-  imageData: null, w: 0, h: 0,
+  imageData: null, w: 0, h: 0, aiUpscaled: null,
   bgMode: 'remove', fitMode: 'crop', backdrop: 'checker',
   cornerShape: 'round', viewMode: 'png',
   prepared: null, prepKey: '',
@@ -3222,7 +3278,8 @@ function collectIconOpts() {
     despill: (parseInt($('#iDespill').value, 10) || 0) / 100,
     despeckle: parseInt($('#iDespeckle').value, 10) || 0,
     keepInnerWhite: $('#iKeepInnerWhite') ? !!$('#iKeepInnerWhite').checked : true,
-    forceMatte: !!$('#iForceMatte').checked
+    forceMatte: !!$('#iForceMatte').checked,
+    aiUpscale: !!($('#iAiUpscale') && $('#iAiUpscale').checked)
   };
 }
 
@@ -3240,7 +3297,7 @@ function revokeIconUrls() {
 function clearS5() {
   revokeIconUrls();
   S5.file = null; S5.isSvg = false; S5.svgText = ''; S5.svgRenderW = 0;
-  S5.imageData = null; S5.w = 0; S5.h = 0;
+  S5.imageData = null; S5.w = 0; S5.h = 0; S5.aiUpscaled = null;
   S5.viewMode = 'png';
   S5.prepared = null; S5.prepKey = ''; S5.outBlob = null; S5.icoBlob = null;
   S5.outSvgText = ''; S5.outSvgKey = '';
@@ -3315,10 +3372,34 @@ function scheduleIconRefresh() {
   iconRefreshTimer = setTimeout(() => { generateIcon(); }, 110);
 }
 
-async function prepareIconWorkWithAi(imageData, opts, onProgress) {
-  if (opts.bgMode !== 'ai') return prepareIconWorkImage(imageData, opts);
+async function prepareIconWorkWithAi(imageData, opts, onProgress, cacheSlot = null) {
+  let workSrc = imageData;
+  let aiUpMeta = null;
+  if (opts.aiUpscale && !opts.isSvg) {
+    if (cacheSlot && cacheSlot.aiUpscaled && cacheSlot.aiUpscaled.imageData) {
+      aiUpMeta = cacheSlot.aiUpscaled;
+      workSrc = aiUpMeta.imageData;
+    } else {
+      const { upscaleImageAi } = await import('./ai-upscale.js');
+      aiUpMeta = await upscaleImageAi(imageData, {
+        onProgress: (p, lbl) => onProgress?.(opts.bgMode === 'ai' ? Math.round(p * 0.45) : p, lbl)
+      });
+      if (cacheSlot) cacheSlot.aiUpscaled = aiUpMeta;
+      workSrc = aiUpMeta.imageData;
+      refreshAiModelStatus();
+    }
+  }
+
+  if (opts.bgMode !== 'ai') {
+    const prep = prepareIconWorkImage(workSrc, opts);
+    prep.usedAiUpscale = !!aiUpMeta;
+    prep.aiUpscaleBackend = aiUpMeta ? aiUpMeta.backend : '';
+    return prep;
+  }
   const { removeBackgroundAi } = await import('./ai-matte.js');
-  const ai = await removeBackgroundAi(imageData, { onProgress });
+  const ai = await removeBackgroundAi(workSrc, {
+    onProgress: (p, lbl) => onProgress?.(aiUpMeta ? 45 + Math.round(p * 0.55) : p, lbl)
+  });
   const workData = ai.imageData;
   const bounds = findSubjectBounds(workData.data, workData.width, workData.height, {
     mode: 'alpha',
@@ -3335,7 +3416,9 @@ async function prepareIconWorkWithAi(imageData, opts, onProgress) {
     detectedKey: [255, 255, 255],
     hadSourceAlpha: true,
     usedAi: true,
-    aiFromCache: ai.fromCache
+    aiFromCache: ai.fromCache,
+    usedAiUpscale: !!aiUpMeta,
+    aiUpscaleBackend: aiUpMeta ? aiUpMeta.backend : ''
   };
 }
 
@@ -3365,9 +3448,10 @@ async function generateIcon() {
     }
 
     const prepKey = opts.bgMode === 'ai'
-      ? JSON.stringify({ bgMode: 'ai', w: S5.w, h: S5.h })
+      ? JSON.stringify({ bgMode: 'ai', aiUpscale: !!opts.aiUpscale && !S5.isSvg, w: S5.w, h: S5.h })
       : JSON.stringify({
         bgMode: opts.bgMode,
+        aiUpscale: !!opts.aiUpscale && !S5.isSvg,
         tolerance: opts.tolerance,
         softness: opts.softness,
         erode: opts.erode,
@@ -3380,11 +3464,12 @@ async function generateIcon() {
       });
 
     if (!S5.prepared || S5.prepKey !== prepKey) {
-      prog.stage(opts.bgMode === 'ai' ? 12 : 48,
-        opts.bgMode === 'ai' ? '加载 AI 复杂抠图模型' : (opts.bgMode === 'remove' ? '去除背景与扫描主体' : '分析构图边界'));
+      prog.stage(opts.bgMode === 'ai' || (opts.aiUpscale && !S5.isSvg) ? 12 : 48,
+        opts.aiUpscale && !S5.isSvg ? 'AI 高清修复 ×2 处理中'
+          : (opts.bgMode === 'ai' ? '加载 AI 复杂抠图模型' : (opts.bgMode === 'remove' ? '去除背景与扫描主体' : '分析构图边界')));
       await yieldFrame();
-      S5.prepared = await prepareIconWorkWithAi(S5.imageData, opts,
-        (pct, lbl) => prog.stage(Math.min(72, Math.max(10, pct)), lbl));
+      S5.prepared = await prepareIconWorkWithAi(S5.imageData, { ...opts, isSvg: S5.isSvg },
+        (pct, lbl) => prog.stage(Math.min(72, Math.max(10, pct)), lbl), S5);
       S5.prepKey = prepKey;
     }
 
@@ -3435,8 +3520,11 @@ async function generateIcon() {
       : (opts.bgMode === 'remove'
         ? (S5.prepared.hadSourceAlpha && !opts.forceMatte ? '保留原透明通道' : `已去底 ${keyHex}`)
         : `保留原底 ${keyHex}`);
+    const aiUpTag = S5.prepared.usedAiUpscale
+      ? `AI ×2（${S5.prepared.aiUpscaleBackend === 'webgpu' ? 'WebGPU' : 'WASM'}） · `
+      : '';
     $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG / SVG / ICO / ICNS`;
-    $('#hint5').textContent = `${opts.size} × ${opts.size} · ${Math.round(ms)} ms`;
+    $('#hint5').textContent = `${aiUpTag}${opts.size} × ${opts.size} · ${Math.round(ms)} ms`;
     $('#dl5Svg').disabled = false;
     $('#dl5').disabled = false;
     $('#dl5Ico').disabled = false;
@@ -3475,7 +3563,7 @@ async function loadIconFile(file) {
   try {
     hideNotice();
     const isSvg = file.type === 'image/svg+xml' || /\.svgz?$/i.test(file.name || '');
-    S5.prepared = null; S5.prepKey = ''; S5.icoBlob = null; S5.outBlob = null;
+    S5.prepared = null; S5.prepKey = ''; S5.icoBlob = null; S5.outBlob = null; S5.aiUpscaled = null;
     if (isSvg) {
       const text = await readSvgFile(file);
       if (!/<svg[\s>]/i.test(text)) throw new Error('这不是一个有效的 SVG 文件');
@@ -3632,7 +3720,7 @@ if ($('#iconBatchBar')) {
             const r = await loadRaster(f);
             imgData = r.imageData;
           }
-          const prep = await prepareIconWorkWithAi(imgData, opts,
+          const prep = await prepareIconWorkWithAi(imgData, { ...opts, isSvg },
             (p, lbl) => prog.stage(pct, `${i + 1}/${S5.batch.length} · ${lbl}`));
           const { canvas: mainCanvas } = renderSquareIconFromPrepared(prep, opts.size, opts);
           const mainBlob = await canvasToBlob(mainCanvas, 'image/png');
@@ -3938,6 +4026,7 @@ if ($('#iColorMode')) $('#iColorMode').addEventListener('change', scheduleIconRe
 $('#iPlateColor').addEventListener('input', scheduleIconRefresh);
 $('#iKeepInnerWhite').addEventListener('change', scheduleIconRefresh);
 $('#iForceMatte').addEventListener('change', scheduleIconRefresh);
+if ($('#iAiUpscale')) $('#iAiUpscale').addEventListener('change', scheduleIconRefresh);
 
 $('#iReset').addEventListener('click', () => {
   S5.bgMode = 'remove';
@@ -3954,6 +4043,7 @@ $('#iReset').addEventListener('click', () => {
   $('#iPlateColorRow').classList.add('hidden');
   $('#iKeepInnerWhite').checked = true;
   $('#iForceMatte').checked = false;
+  if ($('#iAiUpscale')) $('#iAiUpscale').checked = false;
   const defs = { iTol: 28, iErode: 1, iDespill: 70, iPad: 8, iRadius: 0, iSoft: 16, iFeather: 0, iDespeckle: 12 };
   Object.entries(defs).forEach(([id, v]) => {
     $('#' + id).value = v;
@@ -4122,7 +4212,7 @@ function scheduleWarmup() {
   /* 关键：不等 window load。模块图（约 237KB）在弱网下加载慢甚至挂起时，
      load 事件可能长时间不触发，引擎状态会一直停在「引擎加载中…」。
      改为 DOM 就绪即开始预热，并把状态反馈交给 warmup 内部。 */
-  setTimeout(() => { warmup(); }, 0);
+  setTimeout(() => { warmup(); refreshAiModelStatus(); }, 0);
 }
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', scheduleWarmup, { once: true });

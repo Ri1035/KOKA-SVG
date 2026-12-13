@@ -12,8 +12,9 @@
 | `imagetracerjs` | 1.2.6 | **Unlicense** | ImageTracer 描摹（实验引擎） |
 | `paper`（Paper.js） | 0.12.18 | **MIT** | 同色路径布尔并集 |
 | `zavants/VectorFree`（算法参考与移植） | main（2026） | **MIT OR Apache-2.0** | `precision-engine.js` 亚像素精绘管线（CIE Lab 聚类、抗锯齿解混、交汇点共享边界图、Diebel 50% 等值线亚像素反解、角点锐化、Taubin 平滑与 Schneider 贝塞尔拟合） |
-| `onnxruntime-web` | 1.20.1 | **MIT** | 浏览器端按需 AI 抠图 WASM 推理引擎（托管于 Cloudflare R2，首屏不加载） |
+| `onnxruntime-web` | 1.22.0 | **MIT** | 浏览器端按需 AI 推理引擎（WebGPU JSEP + WASM SIMD 双后端，托管于 Cloudflare R2，首屏不加载） |
 | `IS-Net (isnet-general-use-q8)` | DIS INT8 | **Apache-2.0** | 浏览器端通用复杂背景分割模型（托管于 Cloudflare R2，按需下载并本地缓存） |
+| `2xNomosUni_compact_otf_medium`（OpenModelDB · Philipp Helmer） | SRVGGNetCompact 2× | **CC-BY-4.0** | 浏览器端轻量 2× 超分去噪与 JPEG 压缩修复模型（2.30 MB，托管于 Cloudflare R2，按需下载并本地缓存） |
 
 ## 分发注意
 

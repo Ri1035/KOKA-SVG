@@ -7,9 +7,9 @@
 <meta name="theme-color" content="#171327" media="(prefers-color-scheme: dark)">
 <title>KOKA-VectorKit · 纯前端矢量转换工作台</title>
 <meta property="og:title" content="KOKA-VectorKit · 纯前端矢量转换工作台">
-<meta property="og:description" content="纯前端矢量与图标工作台：自研亚像素精绘引擎（支持线性/径向渐变）、1:1 软件图标套件（SVG/PNG/ICO/ICNS/ZIP）、AI 复杂背景抠图与 SVGO 无损压缩，文件全程保留在本地。">
+<meta property="og:description" content="纯前端矢量与图标工作台：自研亚像素精绘引擎（支持线性/径向渐变）、AI 2× 高清修复（WebGPU 加速）、1:1 软件图标套件（SVG/PNG/ICO/ICNS/ZIP）、AI 复杂背景抠图与 SVGO 无损压缩，文件全程保留在本地。">
 <meta name="author" content="KOKA (Ri1035)">
-<meta name="description" content="纯前端矢量与图标工作台：自研亚像素精绘引擎（支持线性/径向渐变）、1:1 软件图标套件（SVG/PNG/ICO/ICNS/ZIP）、AI 复杂背景抠图与 SVGO 无损压缩，文件全程保留在本地。">
+<meta name="description" content="纯前端矢量与图标工作台：自研亚像素精绘引擎（支持线性/径向渐变）、AI 2× 高清修复（WebGPU 加速）、1:1 软件图标套件（SVG/PNG/ICO/ICNS/ZIP）、AI 复杂背景抠图与 SVGO 无损压缩，文件全程保留在本地。">
 
 <link rel="icon" href="./public/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="./public/icon-light-32.png" sizes="32x32" type="image/png">
@@ -1015,7 +1015,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
           </div>
           <div class="dev-row"><span class="k">开发者</span><span class="v">KOKA（Ri1035）</span></div>
           <div class="dev-row"><span class="k">邮箱</span><span class="v"><a href="mailto:koka2996978242@outlook.com" style="color:inherit;text-decoration:none;border-bottom:1px dashed var(--text-3)">koka2996978242@outlook.com</a></span></div>
-          <div class="dev-row"><span class="k">引擎</span><span class="v">精绘亚像素 · VTracer · Potrace · resvg · SVGO</span></div>
+          <div class="dev-row"><span class="k">引擎</span><span class="v">精绘亚像素 · AI 超分/抠图（WebGPU/WASM）· VTracer · Potrace · resvg · SVGO</span></div>
           <div class="dev-row"><span class="k">隐私</span><span class="v">文件不上传，全部在本地处理</span></div>
           <a class="dev-link" href="mailto:koka2996978242@outlook.com">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1079,6 +1079,13 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
                 <span style="flex:1;font-weight:600;font-size:12.5px">同色描边防白缝</span>
                 <span class="tip anchor-right" tabindex="0" aria-label="同色描边防白缝说明">?
                   <span class="tip-pop" role="tooltip">给相邻拼接色块补 0.7px 同色细描边，盖住浏览器渲染时的半像素白缝。</span>
+                </span>
+              </label>
+              <label class="row" style="cursor:pointer">
+                <input type="checkbox" id="aiUpscale1">
+                <span style="flex:1;font-weight:600;font-size:12.5px">AI 高清修复 ×2 <span class="hint" id="aiUpscaleBadge1">2.3 MB · 救糊图</span></span>
+                <span class="tip anchor-right" tabindex="0" aria-label="AI 高清修复说明">?
+                  <span class="tip-pop" role="tooltip">从专属 R2 按需加载 2.3 MB 轻量超分去噪模型（支持 WebGPU 加速，首次后永久本地缓存），先把低清/JPEG 压缩糊图修复放大 2 倍再矢量化，减少毛刺与碎块。</span>
                 </span>
               </label>
             </div>
@@ -1371,7 +1378,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
                 </div>
                 <button class="btn ghost xs" id="clearAiCacheBtn" type="button">清缓存</button>
               </div>
-              <p class="reco-desc">纯浏览器本地 WASM 推理，图片不上传服务器；适合风景/人物/复杂场景照片转透明图标。</p>
+              <p class="reco-desc">纯浏览器本地 ONNX 1.22 推理，图片不上传服务器；适合风景/人物/复杂场景照片转透明图标，点击「清缓存」可一并清理所有 AI 外挂模型。</p>
             </div>
             <div id="matteSolidBox">
             <div class="seg" id="matteKeyMode" style="margin-bottom:12px">
@@ -1583,6 +1590,13 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
               <button data-val="keep" type="button">不去白底</button>
             </div>
             <div class="hint hidden" id="iconAiHint" style="margin:-4px 0 10px">AI 复杂抠图：首次从 R2 拉取约 42 MB（本地永久缓存），纯本地推理不上传图片</div>
+            <label class="row" style="cursor:pointer;margin-bottom:8px">
+              <input type="checkbox" id="iAiUpscale">
+              <span style="flex:1;font-weight:600;font-size:12.5px">AI 高清修复 ×2 <span class="hint" id="aiUpscaleBadge5">2.3 MB · 低清变清晰</span></span>
+              <span class="tip anchor-right" tabindex="0" aria-label="图标 AI 高清修复说明">?
+                <span class="tip-pop" role="tooltip">对低清/压缩位图先用 2.3 MB 轻量 AI 模型去噪放大 2 倍（WebGPU 加速），再生成 1:1 PNG、SVG、ICO 与 ICNS，放大图标边缘更锐利。</span>
+              </span>
+            </label>
 
             <div id="iconMatteOpts">
               <div class="row"><label for="iTol">颜色容差</label><input type="range" id="iTol" min="0" max="100" value="28"><output id="iTolV">28</output></div>

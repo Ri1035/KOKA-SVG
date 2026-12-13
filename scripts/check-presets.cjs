@@ -308,6 +308,7 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
   for (const id of [
     'modeTabs', 'matteModeTabs', 'optModeTabs', 'iconModeTabs',
     'matteEngineSeg', 'matteAiBox', 'aiModelStatus', 'clearAiCacheBtn',
+    'aiUpscale1', 'aiUpscaleBadge1', 'iAiUpscale', 'aiUpscaleBadge5',
     'iconBgMode', 'iconFitMode', 'emptyDrop1', 'emptyDrop5', 'pick1Btn', 'pick5Btn',
     'demo1Color', 'demo1Line', 'demo5', 'fromR2v5', 'import1', 'import5',
     'dl5Svg', 'dl5', 'dl5Ico', 'dl5Icns', 'dl5Zip', 'iconPreviewBar', 'iconViewSeg',
@@ -319,7 +320,9 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
   ok(html.includes('data-shape="squircle"'), '图标生成圆角预设包含 Apple/Figma 超椭圆');
   ok(html.includes('data-val="ai"'), '图标生成背景处理包含按需 AI 复杂抠图');
   ok(fs.existsSync(path.join(root, 'precision-worker.js')), '纯 JS 精绘 Worker precision-worker.js 存在');
+  ok(fs.existsSync(path.join(root, 'ai-runtime.js')), '共享 AI WebGPU/WASM 运行时 ai-runtime.js 存在');
   ok(fs.existsSync(path.join(root, 'ai-matte.js')), 'R2 按需 AI 复杂抠图模块 ai-matte.js 存在');
+  ok(fs.existsSync(path.join(root, 'ai-upscale.js')), 'R2 按需 AI 2× 超分修复模块 ai-upscale.js 存在');
   ok(html.includes('data-engine="precision"'), '引擎切换栏包含精绘亚像素引擎');
   ok(/engine:\s*'precision'/.test(src), 'Tab 1 默认引擎已切换为 precision 亚像素精绘');
   ok(/class="stage-head"[\s\S]{0,650}id="dl5Svg"/.test(html), '#dl5Svg 已置于图标生成 .stage-head');
@@ -337,6 +340,7 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
   ok(!/icon-studio\.js/.test(build), 'icon-studio.js 未被误排除出线上包');
   ok(!/precision-engine\.js/.test(build), 'precision-engine.js 未被误排除出线上包');
   ok(!/ai-matte\.js/.test(build), 'ai-matte.js 未被误排除出线上包');
+  ok(!/ai-runtime\.js/.test(build) && !/ai-upscale\.js/.test(build), 'ai-runtime.js / ai-upscale.js 未被误排除出线上包');
 
   /* v10.0 全面审查守护断言（防止内存泄漏、默认参数退化与重复 DOM ID 复发） */
   const idSeen = new Set();
@@ -359,8 +363,8 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
     'matte.js 已修复蓝色通道色差低估并内置内部同色保护');
   ok(/id="mKeepInner" checked/.test(html), 'Tab 3 去背景默认开启保护主体内部同色');
 
-  /* 执行 icon-studio.js、precision-engine.js 与 ai-matte.js 纯逻辑单测 */
-  for (const scriptName of ['scripts/verify-icon-studio.mjs', 'scripts/verify-precision.mjs', 'scripts/verify-ai-matte.mjs']) {
+  /* 执行 icon-studio.js、precision-engine.js、ai-matte.js 与 ai-upscale.js 纯逻辑单测 */
+  for (const scriptName of ['scripts/verify-icon-studio.mjs', 'scripts/verify-precision.mjs', 'scripts/verify-ai-matte.mjs', 'scripts/verify-ai-upscale.mjs']) {
     const r = require('child_process').spawnSync(process.execPath,
       [path.join(root, scriptName)], { encoding: 'utf8' });
     const out = (r.stdout || '') + (r.stderr || '');

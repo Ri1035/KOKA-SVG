@@ -1,7 +1,7 @@
 # VectorKit v9 演进总纲（UI 工作台 + 软件图标生成 + 自研亚像素引擎路线）
 
 > **单一事实来源（防上下文淹没）**：本文档统筹后续演进方向与边界定义；新对话/切换模型交接请同时阅读 [`HANDOVER_NEXT_MODEL.md`](./HANDOVER_NEXT_MODEL.md)。
-> - **当前演进版本**：**`v9.5`**（二阶亚像素精绘引擎 + 纯 JS Web Worker + 可视化调色板 + 图标生成 SVG/线框实时预览、超椭圆与全套 ZIP 包；详见 [`PLAN_V94_V95.md`](./PLAN_V94_V95.md)）
+> - **当前演进版本**：**`v9.8`**（全平台软件图标套件 `.icns`/桌面场景/单色/批量 + 现代 `<linearGradient>` 自动识别拟合 + Cloudflare R2 自托管 IS-Net 按需浏览器 AI 复杂抠图；详见 [`PLAN_V96_V98.md`](./PLAN_V96_V98.md)）
 > - **重构前历史回滚点**：**`v8.8`**（提交 `1c12930`，已打 Git Tag `v8.8` 与 GitHub Release，Cloudflare Pages 部署 `70406edc`）
 
 ---
@@ -83,9 +83,13 @@
   - Tab 1 新增紧凑可视化调色板条（即时改品牌色、一键去任意彩色背景、移除碎色并归并、一键重置）；
   - Tab 5 新增 `PNG / SVG 矢量 / 线框节点` 实时预览切换、Apple/Figma 连续曲率超椭圆（Squircle）与零依赖全套图标包（ZIP：`SVG + ICO + 16–1024 PNG + manifest-icons.json`）。
 
-### Phase 3 · `v9.6`+：盲测调优与细节打磨
+### Phase 3 · `v9.6` – `v9.8`：全平台图标套件、现代微渐变拟合与 R2 按需 AI 复杂抠图（已完成）
 
-- 根据用户真实软件图标、Logo/文字、卡通插画反馈持续微调默认值、自动分类阈值与边缘平滑权重。
+> 详细规格见 [`PLAN_V96_V98.md`](./PLAN_V96_V98.md)。
+
+- **`v9.6` 全平台软件图标套件**：零依赖 macOS `.icns`（11 档 PNG OSType，独立导出 + 随全套 ZIP 打包）、真实 OS 桌面场景预览（macOS Dock / Windows 浅深色任务栏 / 桌面图标格）、单色与 `currentColor` 开发者图标模式、多图批量规范化队列打包 ZIP。
+- **`v9.7` 现代微渐变 `<linearGradient>` 自动识别与拟合**：RAG 跨界色跃变连续归并 + 闭式二维线性颜色平面回归 + 1D 雅可比秩校验 + 渐变平面感知亚像素反解；平涂图零误触发，现代渐变图标画质显著提升且路径更精简。
+- **`v9.8` Cloudflare R2 模型仓 + 按需浏览器 AI 复杂背景抠图**：在专属 R2 桶 `vectorkit-models` 托管 Apache-2.0 `IS-Net` INT8 ONNX + `onnxruntime-web` WASM SIMD，首屏 0 字节按需加载 + 浏览器 Cache API 永久缓存，完整接入 Tab 3「去背景」与 Tab 5「图标生成」。
 
 ---
 

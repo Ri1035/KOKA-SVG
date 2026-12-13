@@ -1359,6 +1359,21 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
 
         <div class="sidebar-scroll">
           <div class="mode-pane on" data-mpane="key">
+            <div class="seg" id="matteEngineSeg" style="margin-bottom:10px">
+              <button data-eng="solid" class="on" type="button">纯色快速</button>
+              <button data-eng="ai" type="button" title="从专属 Cloudflare R2 按需加载 IS-Net 模型，本地抠除复杂背景">AI 复杂抠图</button>
+            </div>
+            <div class="reco hidden" id="matteAiBox" style="margin-bottom:10px">
+              <div class="reco-top">
+                <div class="reco-info">
+                  <span>IS-Net 通用复杂背景抠图</span>
+                  <span class="reco-meta" id="aiModelStatus">按需从 Cloudflare R2 加载 · 首次约 42 MB 后永久本地缓存</span>
+                </div>
+                <button class="btn ghost xs" id="clearAiCacheBtn" type="button">清缓存</button>
+              </div>
+              <p class="reco-desc">纯浏览器本地 WASM 推理，图片不上传服务器；适合风景/人物/复杂场景照片转透明图标。</p>
+            </div>
+            <div id="matteSolidBox">
             <div class="seg" id="matteKeyMode" style="margin-bottom:12px">
               <button data-mode="auto" class="on" type="button">自动检测</button>
               <button data-mode="pick" type="button">手动指定</button>
@@ -1379,6 +1394,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             <div class="row"><label for="mDespill">去色溢出</label><input type="range" id="mDespill" min="0" max="100" value="60"><output id="mDespillV">60</output></div>
             <div class="row"><label for="mDespeckle">去噪强度</label><input type="range" id="mDespeckle" min="0" max="200" value="12"><output id="mDespeckleV">12</output></div>
             <button class="toggle" id="mReset" type="button" style="margin-top:8px">恢复默认参数</button>
+            </div>
           </div>
 
           <div class="mode-pane" data-mpane="out">
@@ -1559,8 +1575,10 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             <div class="sub-lbl"><span>背景处理</span><span class="hint" id="iconBgKeyHint">自动检测底色</span></div>
             <div class="seg" id="iconBgMode" style="margin-bottom:10px">
               <button data-val="remove" class="on" type="button">去白底</button>
+              <button data-val="ai" type="button" title="从专属 Cloudflare R2 按需加载 IS-Net 模型，抠除复杂照片背景">AI 抠图</button>
               <button data-val="keep" type="button">不去白底</button>
             </div>
+            <div class="hint hidden" id="iconAiHint" style="margin:-4px 0 10px">AI 复杂抠图：首次从 R2 拉取约 42 MB（本地永久缓存），纯本地推理不上传图片</div>
 
             <div id="iconMatteOpts">
               <div class="row"><label for="iTol">颜色容差</label><input type="range" id="iTol" min="0" max="100" value="30"><output id="iTolV">30</output></div>

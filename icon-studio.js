@@ -243,6 +243,8 @@ export function applySvgMonochrome(svgInner, colorMode) {
   if (!colorMode || colorMode === 'color') return svgInner;
   const target = colorMode === 'light' ? '#ffffff' : colorMode === 'current' ? 'currentColor' : '#111827';
   let out = String(svgInner || '');
+  out = out.replace(/<(linearGradient|radialGradient)\b[\s\S]*?<\/\1>/gi, '');
+  out = out.replace(/<defs>\s*<\/defs>/gi, '');
   out = out.replace(/\bfill\s*=\s*["'](?!none\b)[^"']*["']/gi, `fill="${target}"`);
   out = out.replace(/\bstroke\s*=\s*["'](?!none\b)[^"']*["']/gi, `stroke="${target}"`);
   // 对未显式声明 fill 的纯路径元素补齐 fill

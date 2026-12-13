@@ -7,7 +7,7 @@ import { mergeSameColorPaths, restoreLostDetails, snapAdjacentBoundaries, unifyE
 import { snapFillColors, dropBackgroundLayer, addStrokeCompensation } from './svg-enhance.js';
 import { preprocess, countColors } from './preprocess.js';
 import { vectorizePrecision } from './precision-engine.js';
-import { ICO_SIZES, ICNS_SIZES, ZIP_PNG_SIZES, rgbArrToHex, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob, buildIcnsBlob, buildSquareSvg, buildZipBlob, buildIconManifestJson } from './icon-studio.js';
+import { ICO_SIZES, ICNS_SIZES, ZIP_PNG_SIZES, rgbArrToHex, findSubjectBounds, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob, buildIcnsBlob, buildSquareSvg, buildZipBlob, buildIconManifestJson } from './icon-studio.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -2898,7 +2898,7 @@ $('#dl3z').addEventListener('click', () => {
 const S4 = {
   imageData: null, w: 0, h: 0, file: null, srcUrl: '',
   outUrl: '', outBlob: null, ext: 'png', ratio: 0,
-  singleView: false, keyMode: 'auto', detected: null
+  singleView: false, engine: 'solid', keyMode: 'auto', detected: null
 };
 
 const hexToRgb = (hex) => {
@@ -3009,26 +3009,60 @@ function composeMatte(imageData) {
   return out;
 }
 
+async function refreshAiModelStatus() {
+  try {
+    const { isAiModelCached } = await import('./ai-matte.js');
+    const cached = await isAiModelCached();
+    const st = $('#aiModelStatus');
+    if (st) {
+      st.textContent = cached
+        ? '✓ 模型已缓存在本地浏览器，无需重复下载'
+        : '按需从 Cloudflare R2 加载 · 首次约 42 MB 后永久本地缓存';
+    }
+    const hint5 = $('#iconAiHint');
+    if (hint5) {
+      hint5.textContent = cached
+        ? 'AI 复杂抠图（IS-Net · 模型已缓存在本地浏览器，纯本地推理不上传图片）'
+        : 'AI 复杂抠图：首次从 R2 拉取约 42 MB（本地永久缓存），纯本地推理不上传图片';
+    }
+  } catch {}
+}
+
 async function processMatte() {
   if (!S4.imageData) return;
-  const restore = busy($('#run4'), '处理中…');
+  const restore = busy($('#run4'), S4.engine === 'ai' ? 'AI 抠图中…' : '处理中…');
   const t0 = performance.now();
-  PROG[4].start('分析背景');
+  PROG[4].start(S4.engine === 'ai' ? '准备 AI 抠图引擎' : '分析背景');
 
   try {
+    hideNotice();
     await yieldFrame();
-    const opts = collectMatteOpts();
+    let imageData;
+    let hintLabel = '';
 
-    PROG[4].stage(22, '检测背景色');
-    await yieldFrame();
-    if (S4.keyMode === 'auto') detectKey();
+    if (S4.engine === 'ai') {
+      const { removeBackgroundAi } = await import('./ai-matte.js');
+      const aiRes = await removeBackgroundAi(S4.imageData, {
+        onProgress: (pct, lbl) => PROG[4].stage(Math.min(76, Math.max(8, pct)), lbl)
+      });
+      imageData = aiRes.imageData;
+      hintLabel = `AI 复杂抠图（IS-Net · ${aiRes.fromCache ? '本地缓存' : 'R2 首次加载'}）`;
+      refreshAiModelStatus();
+    } else {
+      const opts = collectMatteOpts();
+      PROG[4].stage(22, '检测背景色');
+      await yieldFrame();
+      if (S4.keyMode === 'auto') detectKey();
 
-    PROG[4].stage(40, '生成蒙版');
-    await yieldFrame();
-    const { imageData, key } = removeSolidBackground(S4.imageData, opts);
+      PROG[4].stage(40, '生成蒙版');
+      await yieldFrame();
+      const res = removeSolidBackground(S4.imageData, opts);
+      imageData = res.imageData;
+      hintLabel = '背景 ' + rgbToHex(res.key).toUpperCase();
+    }
     S4.ratio = opaqueRatio(imageData);
 
-    PROG[4].stage(78, '合成输出');
+    PROG[4].stage(82, '合成输出');
     await yieldFrame();
     const canvas = composeMatte(imageData);
 
@@ -3047,7 +3081,7 @@ async function processMatte() {
     const wrap = $('#wrap4');
     wrap.innerHTML = '<img id="imgOut4" alt="去背景结果">';
     $('#imgOut4').src = S4.outUrl;
-    $('#hint4').textContent = '背景 ' + rgbToHex(key).toUpperCase();
+    $('#hint4').textContent = hintLabel;
     $('#dl4').disabled = false;
 
     setStats('stats4', [
@@ -3061,6 +3095,7 @@ async function processMatte() {
   } catch (e) {
     console.error(e);
     PROG[4].fail(e.message || '处理失败');
+    showNotice('去背景失败：' + (e && e.message ? e.message : e), 'err');
   } finally {
     restore();
   }
@@ -3109,6 +3144,32 @@ $('#stage4').addEventListener('click', async e => {
   const blob = await canvasToBlob(c, 'image/png');
   if (blob) await loadMatteFile(new File([blob], 'demo-product.png', { type: 'image/png' }));
 });
+
+if ($('#matteEngineSeg')) {
+  $('#matteEngineSeg').addEventListener('click', e => {
+    const b = e.target.closest('button[data-eng]');
+    if (!b) return;
+    S4.engine = b.dataset.eng;
+    $$('#matteEngineSeg button').forEach(x => x.classList.toggle('on', x === b));
+    const isAi = S4.engine === 'ai';
+    if ($('#matteAiBox')) $('#matteAiBox').classList.toggle('hidden', !isAi);
+    if ($('#matteSolidBox')) $('#matteSolidBox').classList.toggle('hidden', isAi);
+    if (isAi) refreshAiModelStatus();
+  });
+}
+
+if ($('#clearAiCacheBtn')) {
+  $('#clearAiCacheBtn').addEventListener('click', async () => {
+    try {
+      const { clearAiModelCache } = await import('./ai-matte.js');
+      await clearAiModelCache();
+      await refreshAiModelStatus();
+      showNotice('已清除浏览器本地 AI 模型缓存，下次使用时将按需从 R2 重新加载', 'info');
+    } catch (err) {
+      showNotice('清理 AI 缓存失败：' + (err && err.message ? err.message : err), 'err');
+    }
+  });
+}
 
 $('#matteKeyMode').addEventListener('click', e => {
   const b = e.target.closest('button[data-mode]');
@@ -3318,6 +3379,30 @@ function scheduleIconRefresh() {
   iconRefreshTimer = setTimeout(() => { generateIcon(); }, 110);
 }
 
+async function prepareIconWorkWithAi(imageData, opts, onProgress) {
+  if (opts.bgMode !== 'ai') return prepareIconWorkImage(imageData, opts);
+  const { removeBackgroundAi } = await import('./ai-matte.js');
+  const ai = await removeBackgroundAi(imageData, { onProgress });
+  const workData = ai.imageData;
+  const bounds = findSubjectBounds(workData.data, workData.width, workData.height, {
+    mode: 'alpha',
+    alphaThreshold: 16
+  });
+  const workCanvas = imageDataToCanvas(workData);
+  refreshAiModelStatus();
+  return {
+    workCanvas,
+    workData,
+    bounds,
+    bgMode: 'remove',
+    borderColor: [255, 255, 255],
+    detectedKey: [255, 255, 255],
+    hadSourceAlpha: true,
+    usedAi: true,
+    aiFromCache: ai.fromCache
+  };
+}
+
 async function generateIcon() {
   if (!S5.imageData && !S5.svgText) return;
   if (iconRunActive) { iconRunPending = true; return; }
@@ -3343,23 +3428,27 @@ async function generateIcon() {
       S5.prepared = null; S5.prepKey = '';
     }
 
-    const prepKey = JSON.stringify({
-      bgMode: opts.bgMode,
-      tolerance: opts.tolerance,
-      softness: opts.softness,
-      erode: opts.erode,
-      feather: opts.feather,
-      despill: opts.despill,
-      despeckle: opts.despeckle,
-      keepInnerWhite: opts.keepInnerWhite,
-      forceMatte: opts.forceMatte,
-      w: S5.w, h: S5.h
-    });
+    const prepKey = opts.bgMode === 'ai'
+      ? JSON.stringify({ bgMode: 'ai', w: S5.w, h: S5.h })
+      : JSON.stringify({
+        bgMode: opts.bgMode,
+        tolerance: opts.tolerance,
+        softness: opts.softness,
+        erode: opts.erode,
+        feather: opts.feather,
+        despill: opts.despill,
+        despeckle: opts.despeckle,
+        keepInnerWhite: opts.keepInnerWhite,
+        forceMatte: opts.forceMatte,
+        w: S5.w, h: S5.h
+      });
 
     if (!S5.prepared || S5.prepKey !== prepKey) {
-      prog.stage(48, opts.bgMode === 'remove' ? '去除背景与扫描主体' : '分析构图边界');
+      prog.stage(opts.bgMode === 'ai' ? 12 : 48,
+        opts.bgMode === 'ai' ? '加载 AI 复杂抠图模型' : (opts.bgMode === 'remove' ? '去除背景与扫描主体' : '分析构图边界'));
       await yieldFrame();
-      S5.prepared = prepareIconWorkImage(S5.imageData, opts);
+      S5.prepared = await prepareIconWorkWithAi(S5.imageData, opts,
+        (pct, lbl) => prog.stage(Math.min(72, Math.max(10, pct)), lbl));
       S5.prepKey = prepKey;
     }
 
@@ -3405,10 +3494,12 @@ async function generateIcon() {
 
     const ms = performance.now() - t0;
     const keyHex = rgbArrToHex(S5.prepared.detectedKey).toUpperCase();
-    $('#iconBgKeyHint').textContent = opts.bgMode === 'remove'
-      ? (S5.prepared.hadSourceAlpha && !opts.forceMatte ? '保留原透明通道' : `已去底 ${keyHex}`)
-      : `保留原底 ${keyHex}`;
-    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG / SVG / ICO`;
+    $('#iconBgKeyHint').textContent = opts.bgMode === 'ai'
+      ? `AI 抠图完成（${S5.prepared.aiFromCache ? '本地缓存' : 'R2'}）`
+      : (opts.bgMode === 'remove'
+        ? (S5.prepared.hadSourceAlpha && !opts.forceMatte ? '保留原透明通道' : `已去底 ${keyHex}`)
+        : `保留原底 ${keyHex}`);
+    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG / SVG / ICO / ICNS`;
     $('#hint5').textContent = `${opts.size} × ${opts.size} · ${Math.round(ms)} ms`;
     $('#dl5Svg').disabled = false;
     $('#dl5').disabled = false;
@@ -3420,7 +3511,7 @@ async function generateIcon() {
     setStats('stats5', [
       ['输出尺寸', `${opts.size} × ${opts.size}`],
       ['PNG 体积', fmtBytes(pngBlob.size)],
-      ['背景模式', opts.bgMode === 'remove' ? '去白底（透明）' : '保留原底'],
+      ['背景模式', opts.bgMode === 'ai' ? 'AI 复杂抠图（透明）' : (opts.bgMode === 'remove' ? '去白底（透明）' : '保留原底')],
       ['耗时', Math.round(ms) + '', 'ms']
     ]).classList.remove('hidden');
 
@@ -3605,7 +3696,8 @@ if ($('#iconBatchBar')) {
             const r = await loadRaster(f);
             imgData = r.imageData;
           }
-          const prep = prepareIconWorkImage(imgData, opts);
+          const prep = await prepareIconWorkWithAi(imgData, opts,
+            (p, lbl) => prog.stage(pct, `${i + 1}/${S5.batch.length} · ${lbl}`));
           const { canvas: mainCanvas } = renderSquareIconFromPrepared(prep, opts.size, opts);
           const mainBlob = await canvasToBlob(mainCanvas, 'image/png');
           if (mainBlob) entries.push({ name: `${uniq}/${uniq}-${opts.size}x${opts.size}.png`, bytes: new Uint8Array(await mainBlob.arrayBuffer()) });
@@ -3627,7 +3719,7 @@ if ($('#iconBatchBar')) {
 
           // 1:1 真矢量 SVG
           let rawSvg = svgSrc;
-          if (isSvg && opts.bgMode === 'remove') {
+          if (isSvg && (opts.bgMode === 'remove' || opts.bgMode === 'ai')) {
             try {
               const bg = dropBackgroundLayer(rawSvg, { minChannel: 244, minNodes: 4 });
               if (bg.dropped) rawSvg = bg.svg;
@@ -3684,6 +3776,8 @@ $('#iconBgMode').addEventListener('click', e => {
   S5.bgMode = b.dataset.val;
   $$('#iconBgMode button').forEach(x => x.classList.toggle('on', x === b));
   $('#iconMatteOpts').classList.toggle('hidden', S5.bgMode !== 'remove');
+  if ($('#iconAiHint')) $('#iconAiHint').classList.toggle('hidden', S5.bgMode !== 'ai');
+  if (S5.bgMode === 'ai') refreshAiModelStatus();
   scheduleIconRefresh();
 });
 
@@ -3725,7 +3819,7 @@ async function ensureIconSvg(opts) {
   const refW = wd.width, refH = wd.height;
   if (S5.isSvg && S5.svgText) {
     rawSvg = S5.svgText;
-    if (opts.bgMode === 'remove') {
+    if (opts.bgMode === 'remove' || opts.bgMode === 'ai') {
       try {
         const bg = dropBackgroundLayer(rawSvg, { minChannel: 244, minNodes: 4 });
         if (bg.dropped) rawSvg = bg.svg;
@@ -3809,7 +3903,10 @@ function buildIconSceneHtml(iconUrl, appTitle) {
     </div>`;
 }
 
+let iconViewSeq = 0;
+
 async function applyIconMainView() {
+  const seq = ++iconViewSeq;
   const box = $('#stage5 .icon-main-box');
   if (!box || !S5.prepared) return;
   const opts = collectIconOpts();
@@ -3832,18 +3929,24 @@ async function applyIconMainView() {
   $('#iconSizeBadge').textContent = '后台生成 1:1 矢量预览…';
   try {
     const svgText = await ensureIconSvg(opts);
+    if (seq !== iconViewSeq) return;
+    const curBox = $('#stage5 .icon-main-box');
+    const curImg = curBox && curBox.querySelector(':scope > img');
+    if (!curImg || S5.viewMode === 'png' || S5.viewMode === 'scene') return;
     const bytes = new Blob([svgText]).size;
     const paths = (svgText.match(/<path\b/gi) || []).length;
     const nodes = (svgText.match(/[MmLlCcSsQqTtAaZz]/g) || []).length;
-    img.src = S5.viewMode === 'wire' ? S5.wirePreviewUrl : S5.svgPreviewUrl;
+    curImg.src = S5.viewMode === 'wire' ? S5.wirePreviewUrl : S5.svgPreviewUrl;
     const label = S5.viewMode === 'wire' ? '1:1 线框节点' : '1:1 真矢量 SVG';
     $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} · ${label}（${fmtBytes(bytes)} · ${paths} 路径 · ${nodes} 节点）`;
   } catch (err) {
+    if (seq !== iconViewSeq) return;
     console.error(err);
     showNotice('图标矢量预览生成失败：' + (err && err.message ? err.message : err), 'err');
     S5.viewMode = 'png';
     $$('#iconViewSeg button').forEach(b => b.classList.toggle('on', b.dataset.iview === 'png'));
-    if (S5.outUrl) img.src = S5.outUrl;
+    const curImg = $('#stage5 .icon-main-box > img');
+    if (curImg && S5.outUrl) curImg.src = S5.outUrl;
   }
 }
 
@@ -3907,6 +4010,7 @@ $('#iReset').addEventListener('click', () => {
   $$('#iconBgMode button').forEach(b => b.classList.toggle('on', b.dataset.val === 'remove'));
   $$('#iconFitMode button').forEach(b => b.classList.toggle('on', b.dataset.val === 'crop'));
   $('#iconMatteOpts').classList.remove('hidden');
+  if ($('#iconAiHint')) $('#iconAiHint').classList.add('hidden');
   $('#iSize').value = '512';
   $('#iCustomSizeRow').classList.add('hidden');
   $('#iPlateBg').value = 'transparent';

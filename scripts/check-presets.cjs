@@ -307,6 +307,7 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
   }
   for (const id of [
     'modeTabs', 'matteModeTabs', 'optModeTabs', 'iconModeTabs',
+    'matteEngineSeg', 'matteAiBox', 'aiModelStatus', 'clearAiCacheBtn',
     'iconBgMode', 'iconFitMode', 'emptyDrop1', 'emptyDrop5', 'pick1Btn', 'pick5Btn',
     'demo1Color', 'demo1Line', 'demo5', 'fromR2v5', 'import1', 'import5',
     'dl5Svg', 'dl5', 'dl5Ico', 'dl5Icns', 'dl5Zip', 'iconPreviewBar', 'iconViewSeg',
@@ -316,7 +317,9 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
     ok(html.includes(`id="${id}"`), `#${id} 存在`);
   }
   ok(html.includes('data-shape="squircle"'), '图标生成圆角预设包含 Apple/Figma 超椭圆');
+  ok(html.includes('data-val="ai"'), '图标生成背景处理包含按需 AI 复杂抠图');
   ok(fs.existsSync(path.join(root, 'precision-worker.js')), '纯 JS 精绘 Worker precision-worker.js 存在');
+  ok(fs.existsSync(path.join(root, 'ai-matte.js')), 'R2 按需 AI 复杂抠图模块 ai-matte.js 存在');
   ok(html.includes('data-engine="precision"'), '引擎切换栏包含精绘亚像素引擎');
   ok(/engine:\s*'precision'/.test(src), 'Tab 1 默认引擎已切换为 precision 亚像素精绘');
   ok(/class="stage-head"[\s\S]{0,650}id="dl5Svg"/.test(html), '#dl5Svg 已置于图标生成 .stage-head');
@@ -333,9 +336,10 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
     '已将废弃导出模块列入 build DEV_ONLY');
   ok(!/icon-studio\.js/.test(build), 'icon-studio.js 未被误排除出线上包');
   ok(!/precision-engine\.js/.test(build), 'precision-engine.js 未被误排除出线上包');
+  ok(!/ai-matte\.js/.test(build), 'ai-matte.js 未被误排除出线上包');
 
-  /* 执行 icon-studio.js 与 precision-engine.js 纯逻辑单测 */
-  for (const scriptName of ['scripts/verify-icon-studio.mjs', 'scripts/verify-precision.mjs']) {
+  /* 执行 icon-studio.js、precision-engine.js 与 ai-matte.js 纯逻辑单测 */
+  for (const scriptName of ['scripts/verify-icon-studio.mjs', 'scripts/verify-precision.mjs', 'scripts/verify-ai-matte.mjs']) {
     const r = require('child_process').spawnSync(process.execPath,
       [path.join(root, scriptName)], { encoding: 'utf8' });
     const out = (r.stdout || '') + (r.stderr || '');

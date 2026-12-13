@@ -1,6 +1,6 @@
 {
   "name": "vectorkit",
-  "version": "9.7",
+  "version": "9.8",
   "private": true,
   "type": "module",
   "description": "纯前端矢量转换工作台：位图转 SVG、SVG 转位图、SVG 优化压缩、去背景，全部在浏览器本地完成",

@@ -8,8 +8,8 @@
 
 - **本地工作目录**：`C:\Users\KOKA\Desktop\SVG`（Windows 11 + PowerShell 5.1；`core.autocrlf = true`，仓库源码主要为 CRLF）。
 - **GitHub 仓库**：`https://github.com/Ri1035/vectorkit`（默认分支 `main`，开发者 `Ri1035 <koka2996978242@outlook.com>`）。
-- **当前最新基线**：版本 **`v9.5`**（二阶亚像素精绘引擎 + 纯 JS Web Worker `precision-worker.js` + 可视化调色板微调条 + 图标生成 SVG/线框实时预览、Apple 超椭圆与全套 ZIP 图标包），已推送 `origin/main` 并部署到 Cloudflare Pages。
-- **线上生产地址**：`https://vectorkit.pages.dev`（Cloudflare Pages 项目名 `vectorkit`，Branch `main`）。
+- **当前最新基线**：版本 **`v9.8`**（二阶亚像素精绘引擎 + `<linearGradient>` 微渐变自动拟合 + 纯 JS Web Worker `precision-worker.js` + 可视化调色板 + 全平台软件图标套件 `.icns`/桌面场景/单色/批量 + Cloudflare R2 `vectorkit-models` 自托管按需浏览器 AI 复杂抠图 `ai-matte.js`），已推送 `origin/main` 并部署到 Cloudflare Pages。
+- **线上生产地址**：`https://vectorkit.pages.dev`（Cloudflare Pages 项目名 `vectorkit`，Branch `main`）；**专属 R2 AI 模型仓**：`vectorkit-models`（公开域名 `https://pub-fd9dfde9afe14a91be8d1ec991954f07.r2.dev/ai-matte/v1/`）。
 - **回滚基线标签**：`v8.8`（提交 `1c12930`，Git Tag + GitHub Release 已保留，仅在用户要求回退时使用）。
 
 ---
@@ -59,7 +59,9 @@
 | `preprocess.js` | 图像预处理、×2 上采样保护（`MAX_UP_PIXELS = 8000000`）、前景细节保护（`protectElements`） |
 | `merge-paths.js` | Paper.js 同色路径布尔并集、退化路径剔除、碎片清理、边界吸附、等半径统一 |
 | `svg-enhance.js` | 近似碎色合并（`snapFillColors`）、白底板剥离（`dropBackgroundLayer` ≥90% 覆盖门槛）、同色描边防白缝（`addStrokeCompensation`） |
-| `subpx.js` / `bezierfit.js` | 现有亚像素/Bezier 半成品原型 —— **尚未接入生产链路**，可作 `v9.3`–`v9.5` 自研引擎起点 |
+| `precision-engine.js` / `precision-worker.js` | 自研亚像素共享边界精绘引擎（含 L1 转角平滑、旋转椭圆还原、`<linearGradient>` 微渐变自动识别拟合）与纯 JS 后台 Web Worker |
+| `icon-studio.js` | 1:1 软件图标生成核心（去白底/不去白底、Apple 超椭圆 Squircle、单色/`currentColor`、零依赖 `.ico` / `.icns` / PKZIP 打包） |
+| `ai-matte.js` | Cloudflare R2 按需浏览器端 AI 复杂背景抠图模块（IS-Net INT8 ONNX + `onnxruntime-web` 单线程 WASM SIMD + Cache API 本地持久化） |
 | `docs/NEGATIVE_RESULTS.md` | **开工引擎优化前必读**：N1–N13 已证伪路径，严禁在 VTracer 输出上直接再套几何平滑或局部 refit |
 | `docs/handover/2026-11-07/03_VM算法参考.md` | Vector Magic 算法细节（L1 转角能量、三阶段共轭梯度、0.7px IRLS、C1 手柄公式） |
 | `scripts/check-presets.cjs` | 核心回归守门脚本：新增 Tab / UI 控件或调整基线后同步在此补充契约断言 |

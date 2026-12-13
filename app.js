@@ -7,7 +7,7 @@ import { mergeSameColorPaths, restoreLostDetails, snapAdjacentBoundaries, unifyE
 import { snapFillColors, dropBackgroundLayer, addStrokeCompensation } from './svg-enhance.js';
 import { preprocess, countColors } from './preprocess.js';
 import { vectorizePrecision } from './precision-engine.js';
-import { ICO_SIZES, ZIP_PNG_SIZES, rgbArrToHex, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob, buildSquareSvg, buildZipBlob, buildIconManifestJson } from './icon-studio.js';
+import { ICO_SIZES, ICNS_SIZES, ZIP_PNG_SIZES, rgbArrToHex, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob, buildIcnsBlob, buildSquareSvg, buildZipBlob, buildIconManifestJson } from './icon-studio.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -418,16 +418,23 @@ function emptyUploadState({ dropId, title, sub, pickId, pickLabel, extraActions 
 }
 
 /** 右侧舞台统一文件入口：空态点击选择、全程拖拽换图、阶段头部「换图」按钮 */
-function createStageFilePicker(stageSelector, importBtnSelector, accept, onFile) {
+function createStageFilePicker(stageSelector, importBtnSelector, accept, onFile, opts = {}) {
   const stageEl = $(stageSelector);
   const stageCard = stageEl ? stageEl.closest('.stage') : null;
   const pick = document.createElement('input');
   pick.type = 'file';
   if (accept) pick.accept = accept;
+  if (opts.multiple) pick.multiple = true;
   pick.style.display = 'none';
   document.body.appendChild(pick);
+  const dispatchFiles = (fileList) => {
+    const arr = Array.from(fileList || []).filter(Boolean);
+    if (!arr.length) return;
+    if (opts.onFiles && arr.length > 1) opts.onFiles(arr);
+    else onFile(arr[0]);
+  };
   pick.addEventListener('change', () => {
-    if (pick.files[0]) onFile(pick.files[0]);
+    dispatchFiles(pick.files);
     pick.value = '';
   });
 
@@ -438,8 +445,7 @@ function createStageFilePicker(stageSelector, importBtnSelector, accept, onFile)
     ['dragleave', 'drop'].forEach(ev =>
       dropHost.addEventListener(ev, e => { e.preventDefault(); dropHost.classList.remove('over'); }));
     dropHost.addEventListener('drop', e => {
-      const f = e.dataTransfer.files[0];
-      if (f) onFile(f);
+      dispatchFiles(e.dataTransfer && e.dataTransfer.files);
     });
     stageEl.addEventListener('click', e => {
       const dropZone = e.target.closest('.empty-drop');
@@ -3178,7 +3184,8 @@ const S5 = {
   prepared: null, prepKey: '',
   outBlob: null, outUrl: '', miniUrls: [], outSize: 512,
   icoBlob: null, outSvgText: '', outSvgKey: '',
-  svgPreviewUrl: '', wirePreviewUrl: ''
+  svgPreviewUrl: '', wirePreviewUrl: '',
+  batch: [], batchIdx: 0
 };
 
 const ICON_MINI_SIZES = [64, 48, 32, 16];
@@ -3207,6 +3214,7 @@ function collectIconOpts() {
     paddingPct: parseInt($('#iPad').value, 10) || 0,
     size: getIconTargetSize(),
     plateBg,
+    colorMode: $('#iColorMode') ? $('#iColorMode').value : 'color',
     radiusPct: parseInt($('#iRadius').value, 10) || 0,
     cornerShape: S5.cornerShape || 'round',
     cornerSmoothing: 0.6,
@@ -3239,17 +3247,21 @@ function clearS5() {
   S5.viewMode = 'png';
   S5.prepared = null; S5.prepKey = ''; S5.outBlob = null; S5.icoBlob = null;
   S5.outSvgText = ''; S5.outSvgKey = '';
+  S5.batch = []; S5.batchIdx = 0;
   PROG[5].reset();
   $('#file5').innerHTML = '';
   $('#run5').disabled = true;
   $('#run5').textContent = '生成图标';
-  setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico', '#dl5Zip'], false);
+  setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico', '#dl5Icns', '#dl5Zip'], false);
   $('#dl5Svg').disabled = true;
   $('#dl5').disabled = true;
   $('#dl5Ico').disabled = true;
+  $('#dl5Icns').disabled = true;
   $('#dl5Zip').disabled = true;
   $$('#iconViewSeg button').forEach(b => b.classList.toggle('on', b.dataset.iview === 'png'));
   $('#iconPreviewBar').classList.add('hidden');
+  $('#iconBatchBar').classList.add('hidden');
+  $('#iconBatchBar').innerHTML = '';
   $('#stats5').classList.add('hidden');
   $('#hint5').textContent = '等待导入图片或 SVG';
   $('#iconBgKeyHint').textContent = '自动检测底色';
@@ -3397,6 +3409,7 @@ async function generateIcon() {
     $('#dl5Svg').disabled = false;
     $('#dl5').disabled = false;
     $('#dl5Ico').disabled = false;
+    $('#dl5Icns').disabled = false;
     $('#dl5Zip').disabled = false;
     $('#iconPreviewBar').classList.remove('hidden');
 
@@ -3451,10 +3464,11 @@ async function loadIconFile(file) {
     S5.file = file;
     fileTag($('#file5'), file, clearS5);
     $('#run5').disabled = false;
-    setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico', '#dl5Zip'], true);
+    setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico', '#dl5Icns', '#dl5Zip'], true);
     $('#dl5Svg').disabled = true;
     $('#dl5').disabled = true;
     $('#dl5Ico').disabled = true;
+    $('#dl5Icns').disabled = true;
     $('#dl5Zip').disabled = true;
     await generateIcon();
   } catch (err) {
@@ -3498,7 +3512,155 @@ function makeIconDemo() {
   return c;
 }
 
-createStageFilePicker('#stage5', '#import5', 'image/*,.svg,.svgz', loadIconFile);
+function renderIconBatchBar() {
+  const bar = $('#iconBatchBar');
+  if (!bar) return;
+  if (!S5.batch || S5.batch.length <= 1) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  bar.classList.remove('hidden');
+  bar.innerHTML = `
+    <span class="palette-lbl">批量 ${S5.batch.length} 项</span>
+    <div class="batch-list">
+      ${S5.batch.map((f, i) => `<button type="button" class="batch-pill${i === S5.batchIdx ? ' on' : ''}" data-bidx="${i}" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</button>`).join('')}
+    </div>
+    <div class="batch-actions">
+      <button type="button" class="btn sm" id="dl5BatchZip">批量打包 ZIP</button>
+      <button type="button" class="pal-reset" id="clearBatch5">清空队列</button>
+    </div>
+  `;
+}
+
+async function loadIconFiles(files) {
+  const arr = Array.from(files || []).filter(Boolean);
+  if (!arr.length) return;
+  if (arr.length === 1) {
+    S5.batch = [];
+    S5.batchIdx = 0;
+    renderIconBatchBar();
+    await loadIconFile(arr[0]);
+    return;
+  }
+  S5.batch = arr;
+  S5.batchIdx = 0;
+  renderIconBatchBar();
+  await loadIconFile(arr[0]);
+}
+
+createStageFilePicker('#stage5', '#import5', 'image/*,.svg,.svgz', f => loadIconFiles([f]), {
+  multiple: true,
+  onFiles: loadIconFiles
+});
+
+if ($('#iconBatchBar')) {
+  $('#iconBatchBar').addEventListener('click', async e => {
+    const pill = e.target.closest('.batch-pill[data-bidx]');
+    if (pill) {
+      const idx = parseInt(pill.dataset.bidx, 10);
+      if (idx >= 0 && idx < S5.batch.length) {
+        S5.batchIdx = idx;
+        renderIconBatchBar();
+        await loadIconFile(S5.batch[idx]);
+      }
+      return;
+    }
+    if (e.target.closest('#clearBatch5')) {
+      S5.batch = [];
+      S5.batchIdx = 0;
+      renderIconBatchBar();
+      return;
+    }
+    if (e.target.closest('#dl5BatchZip')) {
+      const btn = $('#dl5BatchZip');
+      const restore = busy(btn, '批量打包中…');
+      const prog = PROG[5];
+      prog.start('开始批量规范化图标');
+      try {
+        hideNotice();
+        const opts = collectIconOpts();
+        const entries = [];
+        const usedNames = new Set();
+        for (let i = 0; i < S5.batch.length; i++) {
+          const f = S5.batch[i];
+          const pct = Math.round(((i + 0.2) / S5.batch.length) * 90);
+          prog.stage(pct, `批量处理 ${i + 1}/${S5.batch.length}：${f.name}`);
+          let base = stripExt(f.name).replace(/[^\w\-\u4e00-\u9fa5]/g, '_') || `icon_${i + 1}`;
+          let uniq = base, seq = 2;
+          while (usedNames.has(uniq)) uniq = `${base}_${seq++}`;
+          usedNames.add(uniq);
+
+          const isSvg = f.type === 'image/svg+xml' || /\.svgz?$/i.test(f.name || '');
+          let imgData, svgSrc = '';
+          if (isSvg) {
+            svgSrc = await readSvgFile(f);
+            const r = await rasterizeSvgForIcon(svgSrc, Math.max(1024, opts.size * 2));
+            imgData = r.imageData;
+          } else {
+            const r = await loadRaster(f);
+            imgData = r.imageData;
+          }
+          const prep = prepareIconWorkImage(imgData, opts);
+          const { canvas: mainCanvas } = renderSquareIconFromPrepared(prep, opts.size, opts);
+          const mainBlob = await canvasToBlob(mainCanvas, 'image/png');
+          if (mainBlob) entries.push({ name: `${uniq}/${uniq}-${opts.size}x${opts.size}.png`, bytes: new Uint8Array(await mainBlob.arrayBuffer()) });
+
+          // ICO + ICNS 多帧
+          const icoFrames = [];
+          const icnsFrames = [];
+          const allBatchSizes = Array.from(new Set([...ICO_SIZES, ...ICNS_SIZES])).sort((a, b) => a - b);
+          for (const sz of allBatchSizes) {
+            const { canvas } = renderSquareIconFromPrepared(prep, sz, opts);
+            const b = await canvasToBlob(canvas, 'image/png');
+            if (!b) continue;
+            const bytes = new Uint8Array(await b.arrayBuffer());
+            if (ICO_SIZES.includes(sz)) icoFrames.push({ size: sz, bytes });
+            if (ICNS_SIZES.includes(sz)) icnsFrames.push({ size: sz, bytes });
+          }
+          if (icoFrames.length) entries.push({ name: `${uniq}/${uniq}.ico`, bytes: new Uint8Array(await buildIcoBlob(icoFrames).arrayBuffer()) });
+          if (icnsFrames.length) entries.push({ name: `${uniq}/${uniq}.icns`, bytes: new Uint8Array(await buildIcnsBlob(icnsFrames).arrayBuffer()) });
+
+          // 1:1 真矢量 SVG
+          let rawSvg = svgSrc;
+          if (isSvg && opts.bgMode === 'remove') {
+            try {
+              const bg = dropBackgroundLayer(rawSvg, { minChannel: 244, minNodes: 4 });
+              if (bg.dropped) rawSvg = bg.svg;
+            } catch {}
+          } else if (!isSvg) {
+            const vec = await runPrecisionInWorker(prep.workData.data, prep.workData.width, prep.workData.height, {
+              kind: 'art_blended', quality: 'medium', layout: 'cutout', groupByColor: true,
+              strokeComp: true, cleanLines: true, fitCircles: true, dropWhiteBg: false
+            });
+            rawSvg = vec.svg;
+          }
+          let sqSvg = buildSquareSvg(rawSvg, prep.workData.width, prep.workData.height, prep.bounds, {
+            ...opts, borderColor: prep.borderColor
+          }).svg;
+          try {
+            sqSvg = await svgoOptimize(sqSvg, {
+              multipass: true, floatPrecision: 2,
+              plugins: [{ name: 'preset-default', params: { overrides: { removeViewBox: false, cleanupIds: false } } }]
+            });
+          } catch {}
+          entries.push({ name: `${uniq}/${uniq}.svg`, bytes: sqSvg });
+        }
+        prog.stage(96, '封装批量 ZIP');
+        const zipBlob = buildZipBlob(entries);
+        download(zipBlob, `vectorkit-batch-${S5.batch.length}-icons.zip`);
+        $('#iconSizeBadge').textContent = `批量打包完成（${S5.batch.length} 个图标 · ${entries.length} 文件 · ${fmtBytes(zipBlob.size)}）`;
+        prog.done(`批量完成 · ${S5.batch.length} 个图标`);
+      } catch (err) {
+        console.error(err);
+        prog.fail('批量打包失败');
+        showNotice('批量打包失败：' + (err && err.message ? err.message : err), 'err');
+      } finally {
+        restore();
+      }
+    }
+  });
+}
 $('#stage5').addEventListener('click', async e => {
   if (e.target.closest('#demo5')) {
     const blob = await canvasToBlob(makeIconDemo(), 'image/png');
@@ -3547,6 +3709,7 @@ async function ensureIconSvg(opts) {
     paddingPct: opts.paddingPct,
     size: opts.size,
     plateBg: opts.plateBg,
+    colorMode: opts.colorMode,
     radiusPct: opts.radiusPct,
     cornerShape: opts.cornerShape,
     bgMode: opts.bgMode
@@ -3598,13 +3761,67 @@ async function ensureIconSvg(opts) {
   return svgText;
 }
 
+function buildIconSceneHtml(iconUrl, appTitle) {
+  const safeName = escapeHtml(appTitle || 'MyApp');
+  return `
+    <div class="icon-scene">
+      <div class="scene-card">
+        <div class="scene-ttl"><span>macOS Dock 视觉重心</span><span>42 pt</span></div>
+        <div class="mac-dock">
+          <span class="dock-ph" style="background:linear-gradient(135deg,#60A5FA,#2563EB)"></span>
+          <span class="dock-ph" style="background:linear-gradient(135deg,#34D399,#059669)"></span>
+          <span class="dock-self"><img src="${iconUrl}" alt="macOS Dock"></span>
+          <span class="dock-ph" style="background:linear-gradient(135deg,#FBBF24,#D97706)"></span>
+          <span class="dock-ph" style="background:linear-gradient(135deg,#F472B6,#DB2777)"></span>
+        </div>
+      </div>
+      <div class="scene-row">
+        <div class="scene-card">
+          <div class="scene-ttl"><span>Windows 浅色任务栏</span><span>22 px</span></div>
+          <div class="win-bar">
+            <span class="win-ph" style="background:#3B82F6"></span>
+            <span class="win-ph" style="background:#10B981"></span>
+            <span class="win-self"><img src="${iconUrl}" alt="Win Light"></span>
+            <span class="win-ph" style="background:#F59E0B"></span>
+          </div>
+          <div class="home-grid">
+            <div class="home-app"><img src="${iconUrl}" alt="Home Light"><span>${safeName}</span></div>
+          </div>
+        </div>
+        <div class="scene-card dark">
+          <div class="scene-ttl"><span>Windows 深色任务栏</span><span>22 px</span></div>
+          <div class="win-bar">
+            <span class="win-ph" style="background:#60A5FA"></span>
+            <span class="win-ph" style="background:#34D399"></span>
+            <span class="win-self"><img src="${iconUrl}" alt="Win Dark"></span>
+            <span class="win-ph" style="background:#FBBF24"></span>
+          </div>
+          <div class="home-grid">
+            <div class="home-app"><img src="${iconUrl}" alt="Home Dark"><span>${safeName}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
 async function applyIconMainView() {
-  const img = $('#stage5 .icon-main-box img');
-  if (!img || !S5.prepared) return;
+  const box = $('#stage5 .icon-main-box');
+  if (!box || !S5.prepared) return;
   const opts = collectIconOpts();
+  if (S5.viewMode === 'scene') {
+    const title = S5.file ? stripExt(S5.file.name) : 'MyApp';
+    box.innerHTML = buildIconSceneHtml(S5.outUrl, title);
+    $('#iconSizeBadge').textContent = `真实系统桌面场景预览（留白 ${opts.paddingPct}% · ${opts.cornerShape === 'squircle' ? '超椭圆' : opts.radiusPct + '% 圆角'}）`;
+    return;
+  }
+  let img = box.querySelector(':scope > img');
+  if (!img) {
+    box.innerHTML = `<img src="${S5.outUrl}" alt="1:1 图标预览">`;
+    img = box.querySelector(':scope > img');
+  }
   if (S5.viewMode === 'png') {
     if (S5.outUrl) img.src = S5.outUrl;
-    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG / SVG / ICO`;
+    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG / SVG / ICO / ICNS`;
     return;
   }
   $('#iconSizeBadge').textContent = '后台生成 1:1 矢量预览…';
@@ -3673,6 +3890,7 @@ $('#iPlateBg').addEventListener('change', () => {
   $('#iPlateColorRow').classList.toggle('hidden', $('#iPlateBg').value !== 'custom');
   scheduleIconRefresh();
 });
+if ($('#iColorMode')) $('#iColorMode').addEventListener('change', scheduleIconRefresh);
 $('#iPlateColor').addEventListener('input', scheduleIconRefresh);
 $('#iKeepInnerWhite').addEventListener('change', scheduleIconRefresh);
 $('#iForceMatte').addEventListener('change', scheduleIconRefresh);
@@ -3687,6 +3905,7 @@ $('#iReset').addEventListener('click', () => {
   $('#iSize').value = '512';
   $('#iCustomSizeRow').classList.add('hidden');
   $('#iPlateBg').value = 'transparent';
+  if ($('#iColorMode')) $('#iColorMode').value = 'color';
   $('#iPlateColorRow').classList.add('hidden');
   $('#iKeepInnerWhite').checked = true;
   $('#iForceMatte').checked = false;
@@ -3750,6 +3969,28 @@ $('#dl5Ico').addEventListener('click', async () => {
   }
 });
 
+$('#dl5Icns').addEventListener('click', async () => {
+  if (!S5.prepared) return;
+  const btn = $('#dl5Icns');
+  const restore = busy(btn, '打包 ICNS…');
+  try {
+    const opts = collectIconOpts();
+    const frames = [];
+    for (const sz of ICNS_SIZES) {
+      const { canvas } = renderSquareIconFromPrepared(S5.prepared, sz, opts);
+      const blob = await canvasToBlob(canvas, 'image/png');
+      if (blob) frames.push({ size: sz, bytes: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    const icnsBlob = buildIcnsBlob(frames);
+    const base = S5.file ? stripExt(S5.file.name) : 'icon';
+    download(icnsBlob, `${base}.icns`);
+  } catch (err) {
+    showNotice('ICNS 打包失败：' + (err && err.message ? err.message : err), 'err');
+  } finally {
+    restore();
+  }
+});
+
 $('#dl5Zip').addEventListener('click', async () => {
   if (!S5.prepared) return;
   const btn = $('#dl5Zip');
@@ -3762,7 +4003,9 @@ $('#dl5Zip').addEventListener('click', async () => {
     const entries = [{ name: `${base}.svg`, bytes: svgText }];
 
     const icoSet = new Set(ICO_SIZES);
+    const icnsSet = new Set(ICNS_SIZES);
     const icoFrames = [];
+    const icnsFrames = [];
     for (const sz of ZIP_PNG_SIZES) {
       const { canvas } = renderSquareIconFromPrepared(S5.prepared, sz, opts);
       const blob = await canvasToBlob(canvas, 'image/png');
@@ -3770,10 +4013,15 @@ $('#dl5Zip').addEventListener('click', async () => {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       entries.push({ name: `png/${base}-${sz}x${sz}.png`, bytes });
       if (icoSet.has(sz)) icoFrames.push({ size: sz, bytes });
+      if (icnsSet.has(sz)) icnsFrames.push({ size: sz, bytes });
     }
     if (icoFrames.length) {
       const icoBlob = buildIcoBlob(icoFrames);
       entries.push({ name: 'favicon.ico', bytes: new Uint8Array(await icoBlob.arrayBuffer()) });
+    }
+    if (icnsFrames.length) {
+      const icnsBlob = buildIcnsBlob(icnsFrames);
+      entries.push({ name: `${base}.icns`, bytes: new Uint8Array(await icnsBlob.arrayBuffer()) });
     }
     entries.push({ name: 'manifest-icons.json', bytes: buildIconManifestJson(base, ZIP_PNG_SIZES) });
 

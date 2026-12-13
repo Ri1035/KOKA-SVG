@@ -309,8 +309,8 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
     'modeTabs', 'matteModeTabs', 'optModeTabs', 'iconModeTabs',
     'iconBgMode', 'iconFitMode', 'emptyDrop1', 'emptyDrop5', 'pick1Btn', 'pick5Btn',
     'demo1Color', 'demo1Line', 'demo5', 'fromR2v5', 'import1', 'import5',
-    'dl5Svg', 'dl5', 'dl5Ico', 'dl5Zip', 'iconPreviewBar', 'iconViewSeg',
-    'paletteBar', 'foldAdv', 'inspectBar',
+    'dl5Svg', 'dl5', 'dl5Ico', 'dl5Icns', 'dl5Zip', 'iconPreviewBar', 'iconViewSeg',
+    'iColorMode', 'iconBatchBar', 'paletteBar', 'foldAdv', 'inspectBar',
     'viewSeg', 'zoomOut', 'zoomReset', 'zoomIn', 'zoomFit', 'noticeBar'
   ]) {
     ok(html.includes(`id="${id}"`), `#${id} 存在`);

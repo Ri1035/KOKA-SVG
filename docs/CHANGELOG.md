@@ -4,6 +4,17 @@
 > （例：第 10 版 = `v1.0`，第 20 版 = `v2.0`，第 43 版 = `v4.3`）；**不出现三段式版本号**。
 > 2026-10-08 已按此规则对全部历史条目统一重编号。
 
+## [9.6] - 2026-12-13
+
+### 软件发版全平台图标套件：macOS `.icns` · 系统桌面场景预览 · 单色/`currentColor` · 多图批量规范化打包
+
+完成 [`PLAN_V96_V98.md`](./PLAN_V96_V98.md) 方向 1 全平台软件图标工作台升级：
+
+- **macOS 原生 `.icns` 零依赖二进制封装（[`icon-studio.js`](../icon-studio.js)）**：新增 `buildIcnsBytes` / `buildIcnsBlob`，大端标准封装全部 11 档现代 PNG OSType 块（`icp4` 16 至 `ic10` 1024@2x），支持 Tab 5 独立导出（`#dl5Icns`）并自动打入「全套 ZIP」（与 `SVG + ICO + 9 档 PNG + manifest-icons.json` 一站齐备）。
+- **真实系统桌面场景预览（`#iconViewSeg` 新增「系统场景」）**：在舞台内紧凑模拟 macOS Dock（42pt 毛玻璃底栏）、Windows 11 浅/深色任务栏（22px）与桌面图标格，一眼校验留白与视觉重心。
+- **单色 / `currentColor` 开发者图标模式（`#iColorMode`）**：支持 `保持原色` / `单色深黑 #111827` / `单色纯白 #FFFFFF` / `开发单色 currentColor`；Canvas 渲染保留完整抗锯齿透明通道与可选彩色底板，SVG 导出将主体自动写为 `currentColor` 或指定纯色，适配深浅色模式工具栏与 Favicon。
+- **多图批量规范化队列（`#iconBatchBar`）**：Tab 5 支持一次多选或拖入多张图片/SVG，可点击队列任意项预览调参，一键「批量打包 ZIP」按统一配置批量产出每张图的 `PNG + SVG + ICO + ICNS`。
+
 ## [9.5] - 2026-12-13
 
 ### 可视化调色板微调 + 图标生成 SVG/线框实时预览、Apple 超椭圆（Squircle）与一键全套图标包（ZIP）

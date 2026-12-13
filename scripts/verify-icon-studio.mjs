@@ -3,12 +3,16 @@
 
 import {
   ICO_SIZES,
+  ICNS_SIZES,
+  ICNS_CHUNKS,
   ZIP_PNG_SIZES,
   sampleBorderColor,
   findSubjectBounds,
   computeSquarePlan,
   protectInteriorFromMatte,
   buildIcoBytes,
+  buildIcnsBytes,
+  applySvgMonochrome,
   buildSquircleSvgPath,
   buildZipBytes,
   buildIconManifestJson,
@@ -178,6 +182,36 @@ const ok = (cond, msg) => {
     `ZIP EOCD 尾标与文件条目数精确（entries=${zv.getUint16(eocdOff + 10, true)}，${zip.length} B）`);
   const cdOff = zv.getUint32(eocdOff + 16, true);
   ok(zv.getUint32(cdOff, true) === 0x02014b50, 'ZIP Central Directory 偏移与魔数对齐');
+
+  /* 8. v9.6 macOS .icns 零依赖封装 + 单色 currentColor 开发者图标 */
+  const icnsFrames = ICNS_SIZES.map((sz, idx) => ({
+    size: sz,
+    bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, idx, sz & 0xff])
+  }));
+  const icns = buildIcnsBytes(icnsFrames);
+  const iv = new DataView(icns.buffer, icns.byteOffset, icns.byteLength);
+  const magic = String.fromCharCode(icns[0], icns[1], icns[2], icns[3]);
+  ok(magic === 'icns' && iv.getUint32(4, false) === icns.length,
+    `macOS ICNS 文件头魔数与大端总长精确（magic=${magic}, ${icns.length} B）`);
+  let chunkCount = 0, pos = 8;
+  const types = [];
+  while (pos + 8 <= icns.length) {
+    types.push(String.fromCharCode(icns[pos], icns[pos + 1], icns[pos + 2], icns[pos + 3]));
+    const len = iv.getUint32(pos + 4, false);
+    pos += len;
+    chunkCount++;
+  }
+  ok(pos === icns.length && chunkCount === ICNS_CHUNKS.length && types.includes('icp4') && types.includes('ic10'),
+    `macOS ICNS 完整写入 ${chunkCount} 个 PNG OSType 块（含 icp4..ic10）`);
+
+  const monoSvg = buildSquareSvg(srcSvg, 640, 460, bounds, {
+    size: 512, fitMode: 'crop', paddingPct: 8, bgMode: 'remove',
+    plateBg: '#8b6ff0', colorMode: 'current', radiusPct: 22, cornerShape: 'squircle'
+  });
+  ok(monoSvg.svg.includes('fill="currentColor"') && monoSvg.svg.includes('fill="#8b6ff0"'),
+    '开发单色 currentColor 仅替换主体填充且保留彩色底板');
+  ok(applySvgMonochrome('<path fill="#123456" d="M0 0"/>', 'light').includes('fill="#ffffff"'),
+    'applySvgMonochrome 纯白模式替换正确');
 }
 
 process.exit(fail ? 1 : 0);

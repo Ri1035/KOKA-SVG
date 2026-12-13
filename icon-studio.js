@@ -12,6 +12,20 @@
 import { removeSolidBackground } from './matte.js';
 
 export const ICO_SIZES = [16, 32, 48, 64, 128, 256];
+export const ICNS_SIZES = [16, 32, 48, 64, 128, 256, 512, 1024];
+export const ICNS_CHUNKS = [
+  { type: 'icp4', size: 16 },
+  { type: 'ic11', size: 32 },
+  { type: 'icp5', size: 32 },
+  { type: 'ic12', size: 64 },
+  { type: 'icp6', size: 48 },
+  { type: 'ic07', size: 128 },
+  { type: 'ic13', size: 256 },
+  { type: 'ic08', size: 256 },
+  { type: 'ic14', size: 512 },
+  { type: 'ic09', size: 512 },
+  { type: 'ic10', size: 1024 }
+];
 export const ZIP_PNG_SIZES = [16, 32, 48, 64, 128, 192, 256, 512, 1024];
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -173,6 +187,68 @@ export function buildIcoBytes(frames) {
 
 export function buildIcoBlob(frames) {
   return new Blob([buildIcoBytes(frames)], { type: 'image/x-icon' });
+}
+
+/* ==================== 零依赖标准 macOS .icns 二进制封装 ==================== */
+
+/**
+ * 零依赖封装标准 Apple Icon Image (.icns) 文件（现代 PNG OSType 块：icp4–ic10，含 1x + Retina @2x）
+ * @param {Array<{ size: number, bytes: Uint8Array }>} frames
+ * @returns {Uint8Array}
+ */
+export function buildIcnsBytes(frames) {
+  if (!Array.isArray(frames) || frames.length === 0) {
+    throw new Error('ICNS 封装至少需要一帧 PNG 数据');
+  }
+  const bySize = new Map();
+  for (const f of frames) {
+    if (f && f.bytes && f.bytes.length) bySize.set(Math.round(f.size), new Uint8Array(f.bytes));
+  }
+  const chunks = [];
+  for (const spec of ICNS_CHUNKS) {
+    const bytes = bySize.get(spec.size);
+    if (bytes) chunks.push({ type: spec.type, bytes });
+  }
+  if (!chunks.length) {
+    throw new Error('ICNS 封装未匹配到受支持的尺寸帧（需 16/32/48/64/128/256/512/1024）');
+  }
+
+  let total = 8;
+  for (const ch of chunks) total += 8 + ch.bytes.length;
+
+  const out = new Uint8Array(total);
+  const view = new DataView(out.buffer);
+  // 全局文件头：'icns' + 大端总字节数
+  out[0] = 0x69; out[1] = 0x63; out[2] = 0x6e; out[3] = 0x73;
+  view.setUint32(4, total, false);
+
+  let pos = 8;
+  for (const ch of chunks) {
+    for (let k = 0; k < 4; k++) out[pos + k] = ch.type.charCodeAt(k) & 0x7f;
+    view.setUint32(pos + 4, 8 + ch.bytes.length, false);
+    out.set(ch.bytes, pos + 8);
+    pos += 8 + ch.bytes.length;
+  }
+  return out;
+}
+
+export function buildIcnsBlob(frames) {
+  return new Blob([buildIcnsBytes(frames)], { type: 'image/icns' });
+}
+
+/**
+ * 将 SVG 主体内部填充/描边统一转为单色（用于深色/浅色工具栏图标或开发者 currentColor 图标）
+ */
+export function applySvgMonochrome(svgInner, colorMode) {
+  if (!colorMode || colorMode === 'color') return svgInner;
+  const target = colorMode === 'light' ? '#ffffff' : colorMode === 'current' ? 'currentColor' : '#111827';
+  let out = String(svgInner || '');
+  out = out.replace(/\bfill\s*=\s*["'](?!none\b)[^"']*["']/gi, `fill="${target}"`);
+  out = out.replace(/\bstroke\s*=\s*["'](?!none\b)[^"']*["']/gi, `stroke="${target}"`);
+  // 对未显式声明 fill 的纯路径元素补齐 fill
+  out = out.replace(/<(path|rect|circle|ellipse|polygon|polyline)\b(?![^>]*\bfill=)([^>]*?)(\/?)>/gi,
+    `<$1 fill="${target}"$2$3>`);
+  return out;
 }
 
 /* ==================== Apple / Figma 连续曲率超椭圆（Squircle） ==================== */
@@ -504,7 +580,8 @@ export function buildSquareSvg(rawSvgText, srcW, srcH, bounds, opts = {}) {
     plate = `<rect width="${size}" height="${size}" fill="${bgHex}"/>`;
   }
 
-  const content = `<g transform="translate(${fmtSvgNum(tx)} ${fmtSvgNum(ty)}) scale(${fmtSvgNum(scale)})">${inner}</g>`;
+  const styledInner = applySvgMonochrome(inner, opts.colorMode);
+  const content = `<g transform="translate(${fmtSvgNum(tx)} ${fmtSvgNum(ty)}) scale(${fmtSvgNum(scale)})">${styledInner}</g>`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${defs}${clipOpen}${plate}${content}${clipClose}</svg>`;
   return { svg, plan };
 }
@@ -736,11 +813,23 @@ export function renderSquareIconFromPrepared(prepared, targetSize, opts = {}) {
     ctx.fillRect(0, 0, size, size);
   }
 
+  let subjectCanvas = scaled;
+  const colorMode = opts.colorMode || 'color';
+  if (colorMode !== 'color') {
+    const tint = makeCanvas(scaled.width, scaled.height);
+    const tctx = tint.getContext('2d');
+    tctx.drawImage(scaled, 0, 0);
+    tctx.globalCompositeOperation = 'source-in';
+    tctx.fillStyle = colorMode === 'light' ? '#ffffff' : '#111827';
+    tctx.fillRect(0, 0, tint.width, tint.height);
+    subjectCanvas = tint;
+  }
+
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  const drawX = Math.round((size - scaled.width) / 2);
-  const drawY = Math.round((size - scaled.height) / 2);
-  ctx.drawImage(scaled, drawX, drawY, scaled.width, scaled.height);
+  const drawX = Math.round((size - subjectCanvas.width) / 2);
+  const drawY = Math.round((size - subjectCanvas.height) / 2);
+  ctx.drawImage(subjectCanvas, drawX, drawY, subjectCanvas.width, subjectCanvas.height);
   ctx.restore();
 
   return { canvas: out, plan };

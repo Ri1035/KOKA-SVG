@@ -60,7 +60,7 @@
 - **`v9.0`**：移除四页左侧独立上传卡，统一将右侧 `.stage` 作为唯一上传区；隐藏 VTracer 下重复引擎预设；引擎分段改为单行；修复手风琴折叠定时器残影竞态。
 - **`v9.1`**：将 `<nav class="tabs">` 整合入 `.topbar` 单行；合并「风格 / 高级微调」为切换菜单并紧凑化 `#recoBox`；主执行按钮移至 `.stage-head`；桌面端实现 `100dvh` 免外层滚动并消除 `.canvas-wrap` 伪滚动条。
 
-### Phase 2A · `v9.2`：软件「图标生成（Icon Studio）」工作台（下一步优先执行）
+### Phase 2A · `v9.2`：软件「图标生成（Icon Studio）」工作台（已完成）
 
 > 详细规格见 [`PLAN_ICON_STUDIO.md`](./PLAN_ICON_STUDIO.md)。用户反馈“细节自主把控、重点把功能做顺手”。
 

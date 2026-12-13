@@ -8,7 +8,7 @@
 
 - **本地工作目录**：`C:\Users\KOKA\Desktop\SVG`（Windows 11 + PowerShell 5.1；`core.autocrlf = true`，仓库源码主要为 CRLF）。
 - **GitHub 仓库**：`https://github.com/Ri1035/vectorkit`（默认分支 `main`，开发者 `Ri1035 <koka2996978242@outlook.com>`）。
-- **当前最新提交**：`948eb7e`（版本 **`v9.1`**），已推送 `origin/main` 并部署到 Cloudflare Pages。
+- **当前最新基线**：版本 **`v9.2`**（「图标生成」工作台已上线），已推送 `origin/main` 并部署到 Cloudflare Pages。
 - **线上生产地址**：`https://vectorkit.pages.dev`（Cloudflare Pages 项目名 `vectorkit`，Branch `main`）。
 - **回滚基线标签**：`v8.8`（提交 `1c12930`，Git Tag + GitHub Release 已保留，仅在用户要求回退时使用）。
 

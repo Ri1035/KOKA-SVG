@@ -293,22 +293,28 @@ console.log('\n=== 管线冲突修复（v8.6）===');
   for (const id of ['faithful', 'line']) ok(snapOff.includes(id), '模板 ' + id + ' 近似色合并关闭');
 }
 
-console.log('\n=== v9.1 一屏工作台与顶部导航 UI 契约 ===');
+console.log('\n=== v9.2 一屏五页工作台与图标生成契约 ===');
 {
   const navCount = (html.match(/<nav class="tabs"/g) || []).length;
   ok(navCount === 1, `全局导航栏唯一（实得 ${navCount}）`);
   ok(/<header class="topbar">[\s\S]*?<nav class="tabs"/.test(html) && !html.includes('class="nav-row"'),
     '功能导航已并入顶部 .topbar，移除独立 .nav-row');
-  for (const tab of ['r2v', 'v2r', 'matte', 'opt']) {
+  for (const tab of ['r2v', 'v2r', 'matte', 'opt', 'icon']) {
     ok(html.includes(`data-tab="${tab}"`), `保留顶层标签页 ${tab}`);
   }
   for (const id of ['drop1', 'drop2', 'drop3', 'drop4', 'rerun1']) {
     ok(!html.includes(`id="${id}"`), `已移除冗余元素 #${id}`);
   }
-  for (const id of ['modeTabs', 'matteModeTabs', 'optModeTabs', 'emptyDrop1', 'pick1Btn', 'demo1Color', 'demo1Line', 'import1', 'foldAdv', 'inspectBar', 'viewSeg', 'zoomOut', 'zoomReset', 'zoomIn', 'zoomFit', 'noticeBar']) {
+  for (const id of [
+    'modeTabs', 'matteModeTabs', 'optModeTabs', 'iconModeTabs',
+    'iconBgMode', 'iconFitMode', 'emptyDrop1', 'emptyDrop5', 'pick1Btn', 'pick5Btn',
+    'demo1Color', 'demo1Line', 'demo5', 'fromR2v5', 'import1', 'import5',
+    'dl5', 'dl5Ico', 'iconPreviewBar', 'foldAdv', 'inspectBar',
+    'viewSeg', 'zoomOut', 'zoomReset', 'zoomIn', 'zoomFit', 'noticeBar'
+  ]) {
     ok(html.includes(`id="${id}"`), `#${id} 存在`);
   }
-  for (const runId of ['run1', 'run2', 'run3', 'run4']) {
+  for (const runId of ['run1', 'run2', 'run3', 'run4', 'run5']) {
     ok(new RegExp(`class="stage-head"[\\s\\S]{0,600}id="${runId}"`).test(html), `#${runId} 已置于右侧 .stage-head`);
   }
   ok((src.match(/#demo1Color/g) || []).length <= 1, '#demo1Color 无重复事件绑定');
@@ -319,6 +325,15 @@ console.log('\n=== v9.1 一屏工作台与顶部导航 UI 契约 ===');
   const build = fs.readFileSync(path.join(root, 'scripts/build.mjs'), 'utf8');
   ok(/eps-export\.js/.test(build) && /dxf-export\.js/.test(build) && /cmyk\.js/.test(build),
     '已将废弃导出模块列入 build DEV_ONLY');
+  ok(!/icon-studio\.js/.test(build), 'icon-studio.js 未被误排除出线上包');
+
+  /* 执行 icon-studio.js 纯逻辑单测（1:1 构图 + 主体裁切 + Windows ICO 封包） */
+  const r = require('child_process').spawnSync(process.execPath,
+    [path.join(root, 'scripts/verify-icon-studio.mjs')], { encoding: 'utf8' });
+  const out = (r.stdout || '') + (r.stderr || '');
+  const lines = out.split('\n').filter(l => l.includes('✓') || l.includes('✗'));
+  for (const l of lines) ok(l.includes('✓'), l.replace(/^\s*[✓✗]\s*/, ''));
+  if (r.status !== 0) ok(false, 'verify-icon-studio.mjs 非零退出');
 }
 
 console.log('\n' + (fail ? `✗ 失败 ${fail} 项` : '✓ 全部通过'));

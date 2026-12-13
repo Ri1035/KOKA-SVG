@@ -1,0 +1,406 @@
+/* ============================================================
+ * 软件图标生成核心模块（v9.2 Icon Studio）
+ *
+ * 职责：
+ *  1. 主体包围盒检测（支持去白底透明扫描 & 不去白底背景差分）
+ *  2. 严格 1:1 正方形构图规划（紧贴主体留安全边距 / 保持原构图）
+ *  3. 多步倍半降采样（保护 16/32/48px 小图标边缘清晰度）
+ *  4. 纯色底板、圆角裁切与高保真 PNG 输出
+ *  5. 零依赖标准 Windows .ico（PNG-in-ICO 多帧）二进制封装
+ * ============================================================ */
+
+import { removeSolidBackground } from './matte.js';
+
+export const ICO_SIZES = [16, 32, 48, 64, 128, 256];
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+/**
+ * 采样四边不透明边缘像素的中位数 RGB（用于「不去白底」模式下补齐非 1:1 画布与背景差分）
+ * @param {Uint8ClampedArray|Uint8Array} rgba
+ * @param {number} w
+ * @param {number} h
+ * @returns {[number, number, number]}
+ */
+export function sampleBorderColor(rgba, w, h) {
+  const rs = [], gs = [], bs = [];
+  const stepX = Math.max(1, Math.floor(w / 48));
+  const stepY = Math.max(1, Math.floor(h / 48));
+  const push = (x, y) => {
+    const i = (y * w + x) * 4;
+    if (rgba[i + 3] < 200) return;
+    rs.push(rgba[i]);
+    gs.push(rgba[i + 1]);
+    bs.push(rgba[i + 2]);
+  };
+  for (let x = 0; x < w; x += stepX) { push(x, 0); push(x, h - 1); }
+  for (let y = 1; y < h - 1; y += stepY) { push(0, y); push(w - 1, y); }
+  if (!rs.length) return [255, 255, 255];
+  rs.sort((a, b) => a - b);
+  gs.sort((a, b) => a - b);
+  bs.sort((a, b) => a - b);
+  const mid = rs.length >> 1;
+  return [rs[mid], gs[mid], bs[mid]];
+}
+
+export function rgbArrToHex([r, g, b]) {
+  return '#' + [r, g, b].map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * 扫描图像主体包围盒
+ * @param {Uint8ClampedArray|Uint8Array} rgba
+ * @param {number} w
+ * @param {number} h
+ * @param {{ mode?: 'alpha'|'color', alphaThreshold?: number, bgColor?: number[]|null, colorTol?: number }} opts
+ * @returns {{ x: number, y: number, w: number, h: number, empty: boolean }}
+ */
+export function findSubjectBounds(rgba, w, h, opts = {}) {
+  const {
+    mode = 'alpha',
+    alphaThreshold = 16,
+    bgColor = null,
+    colorTol = 20
+  } = opts;
+
+  let minX = w, minY = h, maxX = -1, maxY = -1;
+  if (mode === 'color') {
+    const [br, bg, bb] = bgColor || sampleBorderColor(rgba, w, h);
+    const tolSq = colorTol * colorTol * 3;
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = (row + x) * 4;
+        if (rgba[i + 3] < alphaThreshold) continue;
+        const dr = rgba[i] - br, dg = rgba[i + 1] - bg, db = rgba[i + 2] - bb;
+        if (dr * dr + dg * dg + db * db > tolSq) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+  } else {
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        if (rgba[(row + x) * 4 + 3] >= alphaThreshold) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    return { x: 0, y: 0, w, h, empty: true };
+  }
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, empty: false };
+}
+
+/**
+ * 纯数学计算严格 1:1 正方形裁切与居中绘制矩形（不拉伸、不变形）
+ * @param {number} srcW
+ * @param {number} srcH
+ * @param {{ x: number, y: number, w: number, h: number, empty?: boolean }} bounds
+ * @param {number} targetSize
+ * @param {{ fitMode?: 'crop'|'contain', paddingPct?: number }} opts
+ */
+export function computeSquarePlan(srcW, srcH, bounds, targetSize, opts = {}) {
+  const size = clamp(Math.round(Number(targetSize) || 512), 16, 2048);
+  const fitMode = opts.fitMode === 'contain' ? 'contain' : 'crop';
+  const paddingPct = clamp(Number(opts.paddingPct ?? 8), 0, 35);
+
+  const useCrop = fitMode === 'crop' && bounds && !bounds.empty && bounds.w > 0 && bounds.h > 0;
+  const sx = useCrop ? bounds.x : 0;
+  const sy = useCrop ? bounds.y : 0;
+  const sw = useCrop ? bounds.w : srcW;
+  const sh = useCrop ? bounds.h : srcH;
+
+  const inner = Math.max(1, size * (1 - (2 * paddingPct) / 100));
+  const scale = Math.min(inner / Math.max(1, sw), inner / Math.max(1, sh));
+  const dw = sw * scale;
+  const dh = sh * scale;
+  const dx = (size - dw) / 2;
+  const dy = (size - dh) / 2;
+
+  return { size, sx, sy, sw, sh, dx, dy, dw, dh, paddingPct, fitMode };
+}
+
+/**
+ * 零依赖封装标准 Windows .ico（PNG-in-ICO 格式，支持 16–256px 透明通道）
+ * @param {Array<{ size: number, bytes: Uint8Array }>} frames
+ * @returns {Uint8Array}
+ */
+export function buildIcoBytes(frames) {
+  if (!Array.isArray(frames) || frames.length === 0) {
+    throw new Error('ICO 封装至少需要一帧 PNG 数据');
+  }
+  const count = frames.length;
+  const headerSize = 6 + count * 16;
+  let totalBytes = headerSize;
+  for (const f of frames) totalBytes += f.bytes.length;
+
+  const out = new Uint8Array(totalBytes);
+  const view = new DataView(out.buffer);
+  // ICONDIR (6 bytes)
+  view.setUint16(0, 0, true);     // idReserved = 0
+  view.setUint16(2, 1, true);     // idType = 1 (ICO)
+  view.setUint16(4, count, true); // idCount
+
+  let offset = headerSize;
+  for (let i = 0; i < count; i++) {
+    const f = frames[i];
+    const sz = Math.round(f.size);
+    const entry = 6 + i * 16;
+    out[entry] = sz >= 256 ? 0 : sz;      // bWidth (0 表示 256)
+    out[entry + 1] = sz >= 256 ? 0 : sz;  // bHeight
+    out[entry + 2] = 0;                   // bColorCount
+    out[entry + 3] = 0;                   // bReserved
+    view.setUint16(entry + 4, 1, true);   // wPlanes
+    view.setUint16(entry + 6, 32, true);  // wBitCount (RGBA)
+    view.setUint32(entry + 8, f.bytes.length, true); // dwBytesInRes
+    view.setUint32(entry + 12, offset, true);        // dwImageOffset
+    out.set(f.bytes, offset);
+    offset += f.bytes.length;
+  }
+  return out;
+}
+
+export function buildIcoBlob(frames) {
+  return new Blob([buildIcoBytes(frames)], { type: 'image/x-icon' });
+}
+
+/* ==================== 浏览器 Canvas 渲染辅助 ==================== */
+
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  return c;
+}
+
+function roundedClipPath(ctx, size, radiusPct) {
+  const r = clamp(radiusPct, 0, 50) / 100 * size;
+  if (r <= 0.25) return;
+  ctx.beginPath();
+  if (r >= size / 2 - 0.5) {
+    ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+  } else {
+    ctx.moveTo(r, 0);
+    ctx.arcTo(size, 0, size, size, r);
+    ctx.arcTo(size, size, 0, size, r);
+    ctx.arcTo(0, size, 0, 0, r);
+    ctx.arcTo(0, 0, size, 0, r);
+  }
+  ctx.closePath();
+  ctx.clip();
+}
+
+/**
+ * 多步倍半降采样：目标尺寸小于源图 1/2 时逐级 0.5× 过渡，防止 16/32/48px 小图标锯齿闪烁
+ */
+function downscaleProgressive(srcCanvas, targetW, targetH) {
+  const tw = Math.max(1, Math.round(targetW));
+  const th = Math.max(1, Math.round(targetH));
+  let cur = srcCanvas;
+  while (cur.width > tw * 2 || cur.height > th * 2) {
+    const nw = cur.width > tw * 2 ? Math.max(tw, Math.round(cur.width / 2)) : cur.width;
+    const nh = cur.height > th * 2 ? Math.max(th, Math.round(cur.height / 2)) : cur.height;
+    if (nw === cur.width && nh === cur.height) break;
+    const next = makeCanvas(nw, nh);
+    const ctx = next.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(cur, 0, 0, nw, nh);
+    cur = next;
+  }
+  if (cur.width === tw && cur.height === th) return cur;
+  const out = makeCanvas(tw, th);
+  const ctx = out.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(cur, 0, 0, tw, th);
+  return out;
+}
+
+/**
+ * 保护图标内部封闭白色区域（如白星、白字、眼白、宇航服）：
+ * 仅保留与画布四边连通的外部透明区域及其外围抗锯齿过渡带，内部被主体完全包围的像素恢复原图不透明。
+ * @param {Uint8ClampedArray} srcRgba 原始 RGBA
+ * @param {Uint8ClampedArray} matteRgba 去背景后的 RGBA（原地写回受保护像素）
+ * @param {number} w
+ * @param {number} h
+ * @param {number} edgeBand 外围抗锯齿保留带宽（像素）
+ */
+export function protectInteriorFromMatte(srcRgba, matteRgba, w, h, edgeBand = 4) {
+  const n = w * h;
+  const ext = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  let head = 0, tail = 0;
+
+  const trySeed = (p) => {
+    if (ext[p]) return;
+    if (matteRgba[p * 4 + 3] <= 200) {
+      ext[p] = 1;
+      queue[tail++] = p;
+    }
+  };
+  for (let x = 0; x < w; x++) { trySeed(x); trySeed((h - 1) * w + x); }
+  for (let y = 1; y < h - 1; y++) { trySeed(y * w); trySeed(y * w + (w - 1)); }
+
+  // 第一阶段：沿外部已扣空区域做 4 连通 BFS
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % w, y = (p - x) / w;
+    if (x > 0 && !ext[p - 1] && matteRgba[(p - 1) * 4 + 3] <= 128) { ext[p - 1] = 1; queue[tail++] = p - 1; }
+    if (x + 1 < w && !ext[p + 1] && matteRgba[(p + 1) * 4 + 3] <= 128) { ext[p + 1] = 1; queue[tail++] = p + 1; }
+    if (y > 0 && !ext[p - w] && matteRgba[(p - w) * 4 + 3] <= 128) { ext[p - w] = 1; queue[tail++] = p - w; }
+    if (y + 1 < h && !ext[p + w] && matteRgba[(p + w) * 4 + 3] <= 128) { ext[p + w] = 1; queue[tail++] = p + w; }
+  }
+
+  // 第二阶段：从外部透明区向外扩张 edgeBand 像素，完整保留外轮廓抗锯齿半透明与去色溢出带
+  const dist = new Uint8Array(n);
+  head = 0;
+  while (head < tail) {
+    const p = queue[head++];
+    const d = dist[p];
+    if (d >= edgeBand) continue;
+    const x = p % w, y = (p - x) / w;
+    const nd = d + 1;
+    const relax = (q) => {
+      if (ext[q]) return;
+      ext[q] = 1;
+      dist[q] = nd;
+      queue[tail++] = q;
+    };
+    if (x > 0) relax(p - 1);
+    if (x + 1 < w) relax(p + 1);
+    if (y > 0) relax(p - w);
+    if (y + 1 < h) relax(p + w);
+  }
+
+  // 未与外部连通的内部区域：恢复原始不透明 RGB/Alpha（不误抠白星/眼白/图标白字）
+  for (let p = 0; p < n; p++) {
+    if (ext[p]) continue;
+    const i = p * 4;
+    matteRgba[i] = srcRgba[i];
+    matteRgba[i + 1] = srcRgba[i + 1];
+    matteRgba[i + 2] = srcRgba[i + 2];
+    matteRgba[i + 3] = srcRgba[i + 3];
+  }
+  return matteRgba;
+}
+
+/**
+ * 预处理阶段（只运行一次去白底 + 包围盒扫描，后续多尺寸导出直接复用）
+ */
+export function prepareIconWorkImage(srcImageData, opts = {}) {
+  const bgMode = opts.bgMode === 'keep' ? 'keep' : 'remove';
+  const keepInnerWhite = opts.keepInnerWhite !== false;
+  const borderColor = sampleBorderColor(srcImageData.data, srcImageData.width, srcImageData.height);
+
+  let workData = srcImageData;
+  let detectedKey = borderColor;
+  let hasTransparency = false;
+
+  // 检查源图本身是否已经自带透明通道（例如 SVG 或透明 PNG）
+  for (let i = 3; i < srcImageData.data.length; i += 16) {
+    if (srcImageData.data[i] < 245) { hasTransparency = true; break; }
+  }
+
+  if (bgMode === 'remove') {
+    if (!hasTransparency || opts.forceMatte) {
+      const m = removeSolidBackground(srcImageData, {
+        key: opts.key || null,
+        tolerance: opts.tolerance ?? 30,
+        softness: opts.softness ?? 18,
+        erode: opts.erode ?? 1,
+        feather: opts.feather ?? 1,
+        despill: opts.despill ?? 0.6,
+        despeckle: opts.despeckle ?? 12
+      });
+      if (keepInnerWhite) {
+        const band = Math.max(3, (opts.erode ?? 1) + (opts.feather ?? 1) + 2);
+        protectInteriorFromMatte(srcImageData.data, m.imageData.data, srcImageData.width, srcImageData.height, band);
+      }
+      workData = m.imageData;
+      detectedKey = m.key;
+    }
+  }
+
+  const bounds = findSubjectBounds(workData.data, workData.width, workData.height, {
+    mode: bgMode === 'remove' ? 'alpha' : 'color',
+    alphaThreshold: 16,
+    bgColor: detectedKey,
+    colorTol: 20
+  });
+
+  const workCanvas = makeCanvas(workData.width, workData.height);
+  workCanvas.getContext('2d').putImageData(workData, 0, 0);
+
+  return {
+    workCanvas,
+    workData,
+    bounds,
+    bgMode,
+    borderColor,
+    detectedKey,
+    hadSourceAlpha: hasTransparency
+  };
+}
+
+/**
+ * 将已预处理好的工作图渲染为严格 N×N 正方形 Canvas
+ */
+export function renderSquareIconFromPrepared(prepared, targetSize, opts = {}) {
+  const plan = computeSquarePlan(
+    prepared.workData.width,
+    prepared.workData.height,
+    prepared.bounds,
+    targetSize,
+    { fitMode: opts.fitMode, paddingPct: opts.paddingPct }
+  );
+  const size = plan.size;
+
+  // 先把裁切区域提取到独立画布，再经多步高质量缩放后落盘，确保小图标不失真
+  const cropW = Math.max(1, Math.round(plan.sw));
+  const cropH = Math.max(1, Math.round(plan.sh));
+  const cropCanvas = makeCanvas(cropW, cropH);
+  cropCanvas.getContext('2d').drawImage(
+    prepared.workCanvas,
+    plan.sx, plan.sy, plan.sw, plan.sh,
+    0, 0, cropW, cropH
+  );
+
+  const scaled = downscaleProgressive(cropCanvas, Math.max(1, Math.round(plan.dw)), Math.max(1, Math.round(plan.dh)));
+
+  const out = makeCanvas(size, size);
+  const ctx = out.getContext('2d');
+  ctx.save();
+  roundedClipPath(ctx, size, Number(opts.radiusPct) || 0);
+
+  // 底板填充逻辑：
+  // - 不去白底：默认用原图边缘背景色补齐 1:1 画布，用户指定底色时优先用指定色
+  // - 去白底：默认透明，用户选择白/黑/自定义底板时填充对应纯色
+  const plateBg = opts.plateBg || 'transparent';
+  if (plateBg !== 'transparent' && plateBg !== 'auto') {
+    ctx.fillStyle = plateBg;
+    ctx.fillRect(0, 0, size, size);
+  } else if (prepared.bgMode === 'keep') {
+    ctx.fillStyle = rgbArrToHex(prepared.borderColor);
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  const drawX = Math.round((size - scaled.width) / 2);
+  const drawY = Math.round((size - scaled.height) / 2);
+  ctx.drawImage(scaled, drawX, drawY, scaled.width, scaled.height);
+  ctx.restore();
+
+  return { canvas: out, plan };
+}

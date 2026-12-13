@@ -6,6 +6,7 @@ import { removeSolidBackground, detectBackgroundColor, flattenOnto, opaqueRatio 
 import { mergeSameColorPaths, restoreLostDetails, snapAdjacentBoundaries, unifyEqualRadiiInSvg } from './merge-paths.js';
 import { snapFillColors, dropBackgroundLayer, addStrokeCompensation } from './svg-enhance.js';
 import { preprocess, countColors } from './preprocess.js';
+import { ICO_SIZES, rgbArrToHex, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob } from './icon-studio.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -495,13 +496,12 @@ const PROG = {
   1: createProgress('prog1'),
   2: createProgress('prog2'),
   3: createProgress('prog3'),
-  4: createProgress('prog4')
+  4: createProgress('prog4'),
+  5: createProgress('prog5')
 };
 
 /* ============================ Tab 切换 ============================ */
 
-/* 标签栏在四个页面各有一份副本（位于结果区上方），
-   切换时按 data-tab 同步所有副本的高亮状态 */
 $$('.tab').forEach(tab => {
   tab.addEventListener('click', () => {
     const target = tab.dataset.tab;
@@ -514,9 +514,10 @@ $$('.tab').forEach(tab => {
     syncFoldHeights();
     try { S1.lastKey = ''; } catch (e) { /* 尚未初始化 */ }
     /* 按需预加载：切到对应页面时后台开始下载引擎，用户操作时已就绪 */
-    if (target === 'v2r') loadEngine('resvg').catch(() => {});
+    if (target === 'v2r' || target === 'icon') loadEngine('resvg').catch(() => {});
     else if (target === 'opt') loadEngine('svgo').catch(() => {});
     else if (target === 'r2v') loadEngine('vtracer').catch(() => {});
+    if (target === 'icon') try { syncIconFromR2vBtn(); } catch {}
   });
 });
 
@@ -1236,6 +1237,7 @@ function showVectorResult(svgText, ms, key) {
 
   $('#dl1').disabled = false;
   $('#copy1').disabled = false;
+  try { syncIconFromR2vBtn(); } catch {}
 }
 
 /* 并发保护：模板点击会在转换进行中再排一次 runVectorize（见 applyTemplate），
@@ -1523,6 +1525,14 @@ const EMPTY_STAGE_ARGS = {
     pickId: 'pick4Btn',
     pickLabel: '选择图片',
     extraActions: `<button class="btn ghost sm" id="demo4" type="button">载入示例图</button>`
+  },
+  icon: {
+    dropId: 'emptyDrop5',
+    title: '点击选择，或拖拽图片 / SVG 到此处制作 1:1 图标',
+    sub: '支持 PNG · JPG · WebP · SVG · 可选去白底或保留底色，严格 1:1 输出 PNG 与 Windows ICO',
+    pickId: 'pick5Btn',
+    pickLabel: '选择图片 / SVG',
+    extraActions: `<button class="btn ghost sm hidden" id="fromR2v5" type="button">导入「位图→矢量」结果</button><button class="btn ghost sm" id="demo5" type="button">载入示例图标</button>`
   }
 };
 
@@ -1544,6 +1554,7 @@ function clearS1() {
   const reco = $('#recoBox');
   if (reco) reco.classList.add('hidden');
   updateInspectControls();
+  try { syncIconFromR2vBtn(); } catch {}
 }
 
 const onFile1 = async file => {
@@ -2825,6 +2836,441 @@ function makeMatteDemo() {
   return c;
 }
 
+/* ============================ Tab5 · 图标生成（1:1 软件图标） ============================ */
+
+const S5 = {
+  file: null, isSvg: false, svgText: '', svgRenderW: 0,
+  imageData: null, w: 0, h: 0,
+  bgMode: 'remove', fitMode: 'crop', backdrop: 'checker',
+  prepared: null, prepKey: '',
+  outBlob: null, outUrl: '', miniUrls: [], outSize: 512,
+  icoBlob: null
+};
+
+const ICON_MINI_SIZES = [64, 48, 32, 16];
+
+function syncIconFromR2vBtn() {
+  const btn = $('#fromR2v5');
+  if (btn) btn.classList.toggle('hidden', !S1.svg);
+}
+
+function getIconTargetSize() {
+  const sel = $('#iSize');
+  if (!sel) return 512;
+  if (sel.value === 'custom') {
+    const raw = parseInt($('#iCustomSize').value, 10);
+    return Math.max(16, Math.min(2048, Number.isFinite(raw) ? raw : 512));
+  }
+  return parseInt(sel.value, 10) || 512;
+}
+
+function collectIconOpts() {
+  const plateSel = $('#iPlateBg').value;
+  const plateBg = plateSel === 'custom' ? $('#iPlateColor').value : plateSel;
+  return {
+    bgMode: S5.bgMode,
+    fitMode: S5.fitMode,
+    paddingPct: parseInt($('#iPad').value, 10) || 0,
+    size: getIconTargetSize(),
+    plateBg,
+    radiusPct: parseInt($('#iRadius').value, 10) || 0,
+    tolerance: parseInt($('#iTol').value, 10) || 0,
+    softness: parseInt($('#iSoft').value, 10) || 0,
+    erode: parseInt($('#iErode').value, 10) || 0,
+    feather: parseInt($('#iFeather').value, 10) || 0,
+    despill: (parseInt($('#iDespill').value, 10) || 0) / 100,
+    despeckle: parseInt($('#iDespeckle').value, 10) || 0,
+    keepInnerWhite: $('#iKeepInnerWhite') ? !!$('#iKeepInnerWhite').checked : true,
+    forceMatte: !!$('#iForceMatte').checked
+  };
+}
+
+function revokeIconUrls() {
+  revoke(S5.outUrl);
+  S5.outUrl = '';
+  S5.miniUrls.forEach(revoke);
+  S5.miniUrls = [];
+}
+
+function clearS5() {
+  revokeIconUrls();
+  S5.file = null; S5.isSvg = false; S5.svgText = ''; S5.svgRenderW = 0;
+  S5.imageData = null; S5.w = 0; S5.h = 0;
+  S5.prepared = null; S5.prepKey = ''; S5.outBlob = null; S5.icoBlob = null;
+  PROG[5].reset();
+  $('#file5').innerHTML = '';
+  $('#run5').disabled = true;
+  $('#run5').textContent = '生成图标';
+  setStageButtons(['#import5', '#dl5', '#dl5Ico'], false);
+  $('#dl5').disabled = true;
+  $('#dl5Ico').disabled = true;
+  $('#iconPreviewBar').classList.add('hidden');
+  $('#stats5').classList.add('hidden');
+  $('#hint5').textContent = '等待导入图片或 SVG';
+  $('#iconBgKeyHint').textContent = '自动检测底色';
+  $('#stage5').innerHTML = emptyUploadState(EMPTY_STAGE_ARGS.icon);
+  syncIconFromR2vBtn();
+}
+
+/** 将 SVG 矢量图按高工作分辨率光栅化为透明 RGBA（用于图标生成无损直出） */
+async function rasterizeSvgForIcon(svgText, workWidth) {
+  const w = Math.max(512, Math.min(2048, Math.round(workWidth)));
+  try {
+    const { png, width, height } = await renderWithResvg(svgText, w, 'transparent');
+    const bmp = await createImageBitmap(new Blob([png], { type: 'image/png' }));
+    const c = document.createElement('canvas');
+    c.width = width; c.height = height;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, width, height);
+    return { imageData: ctx.getImageData(0, 0, width, height), w: width, h: height };
+  } catch (e) {
+    console.warn('resvg 渲染图标失败，回退浏览器原生渲染', e);
+    const meta = parseSvgMeta(svgText);
+    const scale = w / Math.max(1, meta.w);
+    const rw = Math.max(1, Math.round(meta.w * scale));
+    const rh = Math.max(1, Math.round(meta.h * scale));
+    const u = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml' }));
+    try {
+      const c = await rasterizeViaCanvas(u, rw, rh, 'transparent', 'image/png');
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      return { imageData: ctx.getImageData(0, 0, rw, rh), w: rw, h: rh };
+    } finally {
+      URL.revokeObjectURL(u);
+    }
+  }
+}
+
+function applyIconBackdrop() {
+  const cls = 'icon-bg-' + S5.backdrop;
+  $$('#stage5 .icon-main-box, #stage5 .icon-mini-box').forEach(el => {
+    el.classList.remove('icon-bg-checker', 'icon-bg-light', 'icon-bg-dark');
+    el.classList.add(cls);
+  });
+}
+
+let iconRunActive = false;
+let iconRunPending = false;
+let iconRefreshTimer = null;
+function scheduleIconRefresh() {
+  if (!S5.imageData && !S5.svgText) return;
+  clearTimeout(iconRefreshTimer);
+  iconRefreshTimer = setTimeout(() => { generateIcon(); }, 110);
+}
+
+async function generateIcon() {
+  if (!S5.imageData && !S5.svgText) return;
+  if (iconRunActive) { iconRunPending = true; return; }
+  iconRunActive = true;
+  const btn = $('#run5');
+  const restore = busy(btn, '生成中…');
+  const prog = PROG[5];
+  prog.start('准备画布');
+  const t0 = performance.now();
+
+  try {
+    hideNotice();
+    const opts = collectIconOpts();
+    const wantSvgW = Math.max(1024, Math.min(2048, opts.size * 2));
+
+    if (S5.isSvg && S5.svgText && (!S5.imageData || S5.svgRenderW < wantSvgW)) {
+      prog.stage(25, '高精度渲染 SVG');
+      await yieldFrame();
+      const rendered = await rasterizeSvgForIcon(S5.svgText, wantSvgW);
+      S5.imageData = rendered.imageData;
+      S5.w = rendered.w; S5.h = rendered.h;
+      S5.svgRenderW = wantSvgW;
+      S5.prepared = null; S5.prepKey = '';
+    }
+
+    const prepKey = JSON.stringify({
+      bgMode: opts.bgMode,
+      tolerance: opts.tolerance,
+      softness: opts.softness,
+      erode: opts.erode,
+      feather: opts.feather,
+      despill: opts.despill,
+      despeckle: opts.despeckle,
+      keepInnerWhite: opts.keepInnerWhite,
+      forceMatte: opts.forceMatte,
+      w: S5.w, h: S5.h
+    });
+
+    if (!S5.prepared || S5.prepKey !== prepKey) {
+      prog.stage(48, opts.bgMode === 'remove' ? '去除背景与扫描主体' : '分析构图边界');
+      await yieldFrame();
+      S5.prepared = prepareIconWorkImage(S5.imageData, opts);
+      S5.prepKey = prepKey;
+    }
+
+    prog.stage(76, `生成 ${opts.size}×${opts.size} PNG`);
+    await yieldFrame();
+    const main = renderSquareIconFromPrepared(S5.prepared, opts.size, opts);
+    const pngBlob = await canvasToBlob(main.canvas, 'image/png');
+    if (!pngBlob) throw new Error('PNG 编码失败');
+
+    const miniItems = [];
+    for (const ms of ICON_MINI_SIZES) {
+      const m = renderSquareIconFromPrepared(S5.prepared, ms, opts);
+      const b = await canvasToBlob(m.canvas, 'image/png');
+      if (b) miniItems.push({ size: ms, url: URL.createObjectURL(b) });
+    }
+
+    revokeIconUrls();
+    S5.outBlob = pngBlob;
+    S5.outUrl = URL.createObjectURL(pngBlob);
+    S5.outSize = opts.size;
+    S5.miniUrls = miniItems.map(x => x.url);
+    S5.icoBlob = null;
+
+    const bgCls = 'icon-bg-' + S5.backdrop;
+    $('#stage5').innerHTML = `
+      <div class="icon-stage">
+        <div class="icon-main-box ${bgCls}">
+          <img src="${S5.outUrl}" alt="1:1 图标预览">
+        </div>
+        <div class="icon-sizes-col">
+          <div class="icon-sizes-title">实际像素检视</div>
+          ${miniItems.map(item => `
+            <div class="icon-mini">
+              <div class="icon-mini-box ${bgCls}">
+                <img src="${item.url}" width="${item.size}" height="${item.size}" alt="${item.size}×${item.size}">
+              </div>
+              <span class="icon-mini-lbl">${item.size}×${item.size}</span>
+            </div>`).join('')}
+        </div>
+      </div>`;
+
+    const ms = performance.now() - t0;
+    const keyHex = rgbArrToHex(S5.prepared.detectedKey).toUpperCase();
+    $('#iconBgKeyHint').textContent = opts.bgMode === 'remove'
+      ? (S5.prepared.hadSourceAlpha && !opts.forceMatte ? '保留原透明通道' : `已去底 ${keyHex}`)
+      : `保留原底 ${keyHex}`;
+    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG`;
+    $('#hint5').textContent = `${opts.size} × ${opts.size} · ${Math.round(ms)} ms`;
+    $('#dl5').disabled = false;
+    $('#dl5Ico').disabled = false;
+    $('#iconPreviewBar').classList.remove('hidden');
+
+    setStats('stats5', [
+      ['输出尺寸', `${opts.size} × ${opts.size}`],
+      ['PNG 体积', fmtBytes(pngBlob.size)],
+      ['背景模式', opts.bgMode === 'remove' ? '去白底（透明）' : '保留原底'],
+      ['耗时', Math.round(ms) + '', 'ms']
+    ]).classList.remove('hidden');
+
+    prog.done('完成 · ' + Math.round(ms) + 'ms');
+  } catch (err) {
+    console.error(err);
+    prog.fail('生成失败');
+    showNotice('图标生成失败：' + (err && err.message ? err.message : err), 'err');
+  } finally {
+    restore();
+    if (S5.imageData || S5.svgText) btn.textContent = S5.outBlob ? '重新生成' : '生成图标';
+    iconRunActive = false;
+    if (iconRunPending) {
+      iconRunPending = false;
+      setTimeout(() => { generateIcon(); }, 0);
+    }
+  }
+}
+
+async function loadIconFile(file) {
+  if (!file) return;
+  try {
+    hideNotice();
+    const isSvg = file.type === 'image/svg+xml' || /\.svgz?$/i.test(file.name || '');
+    S5.prepared = null; S5.prepKey = ''; S5.icoBlob = null; S5.outBlob = null;
+    if (isSvg) {
+      const text = await readSvgFile(file);
+      if (!/<svg[\s>]/i.test(text)) throw new Error('这不是一个有效的 SVG 文件');
+      if (!hasDrawable(text)) throw new Error('这个 SVG 里没有任何可绘制内容');
+      S5.isSvg = true;
+      S5.svgText = text;
+      S5.svgRenderW = 0;
+      S5.imageData = null;
+    } else {
+      const res = await loadRaster(file);
+      S5.isSvg = false;
+      S5.svgText = '';
+      S5.svgRenderW = 0;
+      S5.imageData = res.imageData;
+      S5.w = res.w; S5.h = res.h;
+    }
+    S5.file = file;
+    fileTag($('#file5'), file, clearS5);
+    $('#run5').disabled = false;
+    setStageButtons(['#import5', '#dl5', '#dl5Ico'], true);
+    $('#dl5').disabled = true;
+    $('#dl5Ico').disabled = true;
+    await generateIcon();
+  } catch (err) {
+    showNotice('无法读取图标源图：' + (err && err.message ? err.message : err), 'err');
+  }
+}
+
+/** 图标生成示例：刻意使用非 1:1 白底（640×460）以直观演示自动 1:1 居中与去白底切换 */
+function makeIconDemo() {
+  const c = document.createElement('canvas');
+  c.width = 640; c.height = 460;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, 640, 460);
+
+  // 偏心放置一个圆角紫色软件图标主体，测试紧贴主体裁切居中效果
+  const gx = 160, gy = 60, gs = 320;
+  const grad = ctx.createLinearGradient(gx, gy, gx + gs, gy + gs);
+  grad.addColorStop(0, '#8B6FF0');
+  grad.addColorStop(1, '#EC4899');
+  ctx.fillStyle = grad;
+  roundRect(ctx, gx, gy, gs, gs, 72);
+  ctx.fill();
+
+  // 内部高光与星标
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  roundRect(ctx, gx + 24, gy + 20, gs - 48, 110, 48);
+  ctx.fill();
+
+  ctx.fillStyle = '#FFFFFF';
+  const cx = gx + gs / 2, cy = gy + gs / 2;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 === 0 ? 88 : 34;
+    const a = (i * Math.PI) / 4 - Math.PI / 2;
+    const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  return c;
+}
+
+createStageFilePicker('#stage5', '#import5', 'image/*,.svg,.svgz', loadIconFile);
+$('#stage5').addEventListener('click', async e => {
+  if (e.target.closest('#demo5')) {
+    const blob = await canvasToBlob(makeIconDemo(), 'image/png');
+    if (blob) await loadIconFile(new File([blob], 'demo-app-icon.png', { type: 'image/png' }));
+    return;
+  }
+  if (e.target.closest('#fromR2v5') && S1.svg) {
+    const base = S1.file ? stripExt(S1.file.name) : 'vector-icon';
+    const f = new File([S1.svg], base + '.svg', { type: 'image/svg+xml' });
+    await loadIconFile(f);
+  }
+});
+
+$('#iconBgMode').addEventListener('click', e => {
+  const b = e.target.closest('button[data-val]');
+  if (!b) return;
+  S5.bgMode = b.dataset.val;
+  $$('#iconBgMode button').forEach(x => x.classList.toggle('on', x === b));
+  $('#iconMatteOpts').classList.toggle('hidden', S5.bgMode !== 'remove');
+  scheduleIconRefresh();
+});
+
+$('#iconFitMode').addEventListener('click', e => {
+  const b = e.target.closest('button[data-val]');
+  if (!b) return;
+  S5.fitMode = b.dataset.val;
+  $$('#iconFitMode button').forEach(x => x.classList.toggle('on', x === b));
+  scheduleIconRefresh();
+});
+
+$('#iconBackdropSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-bg]');
+  if (!b) return;
+  S5.backdrop = b.dataset.bg;
+  $$('#iconBackdropSeg button').forEach(x => x.classList.toggle('on', x === b));
+  applyIconBackdrop();
+});
+
+[['iTol', 'iTolV', ''], ['iErode', 'iErodeV', ''], ['iDespill', 'iDespillV', ''],
+ ['iPad', 'iPadV', '%'], ['iRadius', 'iRadiusV', '%'],
+ ['iSoft', 'iSoftV', ''], ['iFeather', 'iFeatherV', ''], ['iDespeckle', 'iDespeckleV', '']]
+  .forEach(([id, out, unit]) => {
+    const el = $('#' + id), o = $('#' + out);
+    if (!el || !o) return;
+    const sync = () => {
+      o.textContent = el.value + unit;
+      if (id === 'iRadius') {
+        $$('#iRadiusPreset button').forEach(b => b.classList.toggle('on', b.dataset.r === el.value));
+      }
+    };
+    el.addEventListener('input', () => { sync(); scheduleIconRefresh(); });
+    sync();
+  });
+
+$('#iRadiusPreset').addEventListener('click', e => {
+  const b = e.target.closest('button[data-r]');
+  if (!b) return;
+  $('#iRadius').value = b.dataset.r;
+  $('#iRadius').dispatchEvent(new Event('input'));
+});
+
+$('#iSize').addEventListener('change', () => {
+  const isCustom = $('#iSize').value === 'custom';
+  $('#iCustomSizeRow').classList.toggle('hidden', !isCustom);
+  scheduleIconRefresh();
+});
+$('#iCustomSize').addEventListener('change', scheduleIconRefresh);
+$('#iPlateBg').addEventListener('change', () => {
+  $('#iPlateColorRow').classList.toggle('hidden', $('#iPlateBg').value !== 'custom');
+  scheduleIconRefresh();
+});
+$('#iPlateColor').addEventListener('input', scheduleIconRefresh);
+$('#iKeepInnerWhite').addEventListener('change', scheduleIconRefresh);
+$('#iForceMatte').addEventListener('change', scheduleIconRefresh);
+
+$('#iReset').addEventListener('click', () => {
+  S5.bgMode = 'remove';
+  S5.fitMode = 'crop';
+  $$('#iconBgMode button').forEach(b => b.classList.toggle('on', b.dataset.val === 'remove'));
+  $$('#iconFitMode button').forEach(b => b.classList.toggle('on', b.dataset.val === 'crop'));
+  $('#iconMatteOpts').classList.remove('hidden');
+  $('#iSize').value = '512';
+  $('#iCustomSizeRow').classList.add('hidden');
+  $('#iPlateBg').value = 'transparent';
+  $('#iPlateColorRow').classList.add('hidden');
+  $('#iKeepInnerWhite').checked = true;
+  $('#iForceMatte').checked = false;
+  const defs = { iTol: 30, iErode: 1, iDespill: 60, iPad: 8, iRadius: 0, iSoft: 18, iFeather: 1, iDespeckle: 12 };
+  Object.entries(defs).forEach(([id, v]) => {
+    $('#' + id).value = v;
+    $('#' + id).dispatchEvent(new Event('input'));
+  });
+  scheduleIconRefresh();
+});
+
+$('#run5').addEventListener('click', generateIcon);
+
+$('#dl5').addEventListener('click', () => {
+  if (!S5.outBlob) return;
+  const base = S5.file ? stripExt(S5.file.name) : 'icon';
+  download(S5.outBlob, `${base}-${S5.outSize}x${S5.outSize}.png`);
+});
+
+$('#dl5Ico').addEventListener('click', async () => {
+  if (!S5.prepared) return;
+  const btn = $('#dl5Ico');
+  const restore = busy(btn, '打包中…');
+  try {
+    const opts = collectIconOpts();
+    const frames = [];
+    for (const sz of ICO_SIZES) {
+      const { canvas } = renderSquareIconFromPrepared(S5.prepared, sz, opts);
+      const blob = await canvasToBlob(canvas, 'image/png');
+      if (blob) frames.push({ size: sz, bytes: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    const icoBlob = buildIcoBlob(frames);
+    S5.icoBlob = icoBlob;
+    const base = S5.file ? stripExt(S5.file.name) : 'icon';
+    download(icoBlob, `${base}.ico`);
+  } catch (err) {
+    showNotice('ICO 打包失败：' + (err && err.message ? err.message : err), 'err');
+  } finally {
+    restore();
+  }
+});
+
 /* ============================ 启动 ============================ */
 
 /** 通用侧栏/子面板切换 helper：共用同一切换逻辑与 ARIA 同步 */
@@ -2852,6 +3298,8 @@ wirePaneTabs('#modeTabs .set-tab', '#r2vSidebar .mode-pane', 'mode', 'mpane');
 wirePaneTabs('#setTabs .set-tab', '#foldAdv .set-pane', 'set', 'pane');
 wirePaneTabs('#matteModeTabs .set-tab', '#matteSidebar .mode-pane', 'mode', 'mpane');
 wirePaneTabs('#optModeTabs .set-tab', '#optSidebar .mode-pane', 'mode', 'mpane');
+wirePaneTabs('#iconModeTabs .set-tab', '#iconSidebar .mode-pane', 'mode', 'mpane');
+syncIconFromR2vBtn();
 renderPresets();
 renderParams();
 renderTemplates();

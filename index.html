@@ -183,16 +183,16 @@ button{font:inherit;color:inherit}
 }
 @media (max-width:520px){ .chip{padding:6px 11px;font-size:11.5px} }
 
-/* ---------- 全局标签栏（唯一实例 · 置于顶栏中间） ---------- */
+/* ---------- 全局标签栏（唯一实例 · 置于顶栏中间，支持 5 页单行） ---------- */
 .tabs{
-  display:flex;gap:4px;padding:5px;width:fit-content;flex:none;
+  display:flex;gap:3px;padding:4px;width:fit-content;flex:none;
   background:var(--surface-2);border-radius:var(--r-pill);box-shadow:var(--clay-pressed);
 }
 .tab{
   border:0;background:transparent;cursor:pointer;
-  font-size:13px;font-weight:600;color:var(--text-2);
-  padding:8px 15px;border-radius:var(--r-pill);
-  display:flex;align-items:center;gap:7px;white-space:nowrap;
+  font-size:12.5px;font-weight:600;color:var(--text-2);
+  padding:7px 12px;border-radius:var(--r-pill);
+  display:flex;align-items:center;gap:6px;white-space:nowrap;
   transition:box-shadow var(--ease),color var(--ease),background var(--ease);
 }
 .tab:hover{color:var(--text)}
@@ -201,6 +201,12 @@ button{font:inherit;color:inherit}
 .tab svg{flex:none;opacity:.9}
 .tab:focus-visible{outline:2px solid var(--c-violet);outline-offset:2px}
 
+@media (max-width:1280px) and (min-width:1081px){
+  .tab{font-size:12px;padding:7px 9px;gap:5px}
+  .tab svg{width:15px;height:15px}
+  .chip{padding:6px 10px;font-size:11.5px}
+  .dev-btn,.go-link{padding:7px 10px;font-size:12px}
+}
 @media (max-width:1080px){
   .topbar{flex-wrap:wrap;gap:10px}
 }
@@ -211,13 +217,13 @@ button{font:inherit;color:inherit}
   .shell{padding:12px 14px calc(92px + env(safe-area-inset-bottom))}
   :root{--r-xl:20px;--r-2xl:24px;--r-lg:15px}
   .tabs{
-    position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));
-    z-index:50;width:auto;margin:0;padding:7px;border-radius:var(--r-xl);
+    position:fixed;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom));
+    z-index:50;width:auto;margin:0;padding:6px;border-radius:var(--r-xl);
     box-shadow:var(--clay-3);background:var(--surface);
   }
-  .tab{flex:1;flex-direction:column;gap:4px;padding:9px 4px;font-size:11px;min-height:var(--tap);justify-content:center;border-radius:var(--r-md)}
+  .tab{flex:1;flex-direction:column;gap:3px;padding:8px 2px;font-size:10.5px;min-height:var(--tap);justify-content:center;border-radius:var(--r-md)}
   .tab.active{background:linear-gradient(180deg,#F3EFFF,var(--surface));color:#6D4BD8;box-shadow:var(--clay-1)}
-  .tab svg{width:20px;height:20px}
+  .tab svg{width:18px;height:18px}
 }
 @media (prefers-color-scheme: dark) and (max-width:767px){
   .tab.active{background:var(--surface-3);color:var(--c-violet)}
@@ -465,6 +471,58 @@ select:focus{outline:2px solid var(--c-violet);outline-offset:2px}
 input[type=color]{
   width:44px;height:34px;padding:3px;cursor:pointer;
   background:var(--surface-2);border:0;border-radius:var(--r-sm);box-shadow:var(--clay-pressed);
+}
+input[type=number].num-in{
+  font:inherit;font-size:12.5px;font-weight:600;color:var(--text);
+  background:var(--surface-2);border:0;border-radius:var(--r-md);
+  padding:7px 10px;width:96px;text-align:right;font-variant-numeric:tabular-nums;
+  box-shadow:var(--clay-pressed);
+}
+input[type=number].num-in:focus{outline:2px solid var(--c-violet);outline-offset:2px}
+.sub-lbl{
+  font-size:11px;font-weight:700;color:var(--text-3);letter-spacing:.06em;
+  margin:11px 0 6px;display:flex;align-items:center;justify-content:space-between;
+}
+.sub-lbl:first-child{margin-top:0}
+
+/* ---------- 图标生成 1:1 舞台 ---------- */
+.icon-stage{
+  flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:12px;
+  margin:0 14px 14px;
+}
+.icon-main-box{
+  display:flex;align-items:center;justify-content:center;padding:18px;
+  min-height:0;overflow:hidden;border-radius:var(--r-lg);box-shadow:var(--clay-pressed);
+  background-color:var(--surface-2);
+}
+.icon-bg-checker{
+  background-color:var(--surface-2);
+  background-image:repeating-conic-gradient(rgba(140,132,166,.18) 0% 25%, transparent 0% 50%);
+  background-size:16px 16px;
+}
+.icon-bg-light{background:#FFFFFF;background-image:none}
+.icon-bg-dark{background:#181824;background-image:none}
+.icon-main-box img{
+  max-width:100%;max-height:100%;width:auto;height:auto;min-width:0;min-height:0;
+  aspect-ratio:1/1;object-fit:contain;display:block;
+}
+.icon-sizes-col{
+  display:flex;flex-direction:column;justify-content:center;gap:10px;padding:12px;
+  border-radius:var(--r-lg);background:var(--surface-2);box-shadow:var(--clay-pressed);
+  overflow-y:auto;min-height:0;
+}
+.icon-sizes-title{font-size:11px;font-weight:700;color:var(--text-3);text-align:center;margin-bottom:2px}
+.icon-mini{display:flex;align-items:center;gap:10px}
+.icon-mini-box{
+  flex:none;display:grid;place-items:center;border-radius:8px;padding:4px;
+  box-shadow:var(--clay-1);
+}
+.icon-mini-box img{display:block;image-rendering:auto}
+.icon-mini-lbl{font-size:11.5px;font-weight:600;color:var(--text-2);font-variant-numeric:tabular-nums}
+@media (max-width:860px){
+  .icon-stage{grid-template-columns:1fr;min-height:280px}
+  .icon-sizes-col{flex-direction:row;flex-wrap:wrap;justify-content:center;gap:12px}
+  .icon-sizes-title{width:100%}
 }
 input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-color:var(--c-violet-d)}
 
@@ -821,6 +879,10 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
       <button class="tab" data-tab="opt" role="tab" aria-selected="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5.5 8.2L12 3l6.5 5.2"/><path d="M5.5 15.8L12 21l6.5-5.2"/></svg>
         优化
+      </button>
+      <button class="tab" data-tab="icon" role="tab" aria-selected="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.2"/></svg>
+        图标生成
       </button>
     </nav>
 
@@ -1375,6 +1437,157 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
           </div>
         </div>
         <div class="stats hidden" id="stats3"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Tab 5：图标生成（1:1 软件图标） ============ -->
+  <section class="panel" id="panel-icon">
+    <div class="col">
+      <div class="file-slot" id="file5"></div>
+
+      <div class="card sidebar-card" id="iconSidebar">
+        <div class="set-tabs mode-tabs" id="iconModeTabs" role="tablist" aria-label="图标设置">
+          <button class="set-tab on" data-mode="base" type="button" role="tab" aria-selected="true">背景与 1:1 构图</button>
+          <button class="set-tab" data-mode="export" type="button" role="tab" aria-selected="false">样式与微调</button>
+        </div>
+
+        <div class="sidebar-scroll">
+          <div class="mode-pane on" data-mpane="base">
+            <div class="sub-lbl"><span>背景处理</span><span class="hint" id="iconBgKeyHint">自动检测底色</span></div>
+            <div class="seg" id="iconBgMode" style="margin-bottom:10px">
+              <button data-val="remove" class="on" type="button">去白底</button>
+              <button data-val="keep" type="button">不去白底</button>
+            </div>
+
+            <div id="iconMatteOpts">
+              <div class="row"><label for="iTol">颜色容差</label><input type="range" id="iTol" min="0" max="100" value="30"><output id="iTolV">30</output></div>
+              <div class="row"><label for="iErode">边缘收缩 <span class="hint">去白边</span></label><input type="range" id="iErode" min="0" max="3" value="1"><output id="iErodeV">1</output></div>
+              <div class="row"><label for="iDespill">去色溢出</label><input type="range" id="iDespill" min="0" max="100" value="60"><output id="iDespillV">60</output></div>
+            </div>
+
+            <div class="sub-lbl"><span>1:1 正方形构图</span><span class="hint">不拉伸不变形</span></div>
+            <div class="seg" id="iconFitMode" style="margin-bottom:10px">
+              <button data-val="crop" class="on" type="button">紧贴主体居中</button>
+              <button data-val="contain" type="button">保持原构图</button>
+            </div>
+            <div class="row">
+              <label for="iPad">安全留白 <span class="hint">呼吸边距</span></label>
+              <input type="range" id="iPad" min="0" max="24" value="8">
+              <output id="iPadV">8%</output>
+            </div>
+
+            <div class="row" style="margin-top:6px">
+              <label for="iSize">输出尺寸 <span class="hint">1:1 PNG</span></label>
+              <select id="iSize">
+                <option value="16">16 × 16</option>
+                <option value="32">32 × 32</option>
+                <option value="48">48 × 48</option>
+                <option value="64">64 × 64</option>
+                <option value="128">128 × 128</option>
+                <option value="256">256 × 256</option>
+                <option value="512" selected>512 × 512（推荐）</option>
+                <option value="1024">1024 × 1024</option>
+                <option value="custom">自定义边长…</option>
+              </select>
+            </div>
+            <div class="row hidden" id="iCustomSizeRow" style="margin-bottom:0">
+              <label for="iCustomSize">自定义边长 <span class="hint">16–2048 px</span></label>
+              <input type="number" class="num-in" id="iCustomSize" min="16" max="2048" step="1" value="512">
+            </div>
+          </div>
+
+          <div class="mode-pane" data-mpane="export">
+            <div class="sub-lbl"><span>底板与圆角（可选）</span></div>
+            <div class="row">
+              <label for="iPlateBg">底板背景</label>
+              <select id="iPlateBg">
+                <option value="transparent" selected>透明（随背景模式）</option>
+                <option value="#ffffff">纯白 #FFFFFF</option>
+                <option value="#111827">纯黑 #111827</option>
+                <option value="custom">自定义颜色</option>
+              </select>
+            </div>
+            <div class="row hidden" id="iPlateColorRow">
+              <label for="iPlateColor">底板颜色</label>
+              <input type="color" id="iPlateColor" value="#ffffff">
+            </div>
+
+            <div class="seg" id="iRadiusPreset" style="margin:6px 0 10px">
+              <button data-r="0" class="on" type="button">直角 0%</button>
+              <button data-r="22" type="button">圆角 22%</button>
+              <button data-r="50" type="button">正圆 50%</button>
+            </div>
+            <div class="row">
+              <label for="iRadius">圆角比例</label>
+              <input type="range" id="iRadius" min="0" max="50" value="0">
+              <output id="iRadiusV">0%</output>
+            </div>
+
+            <div class="sub-lbl"><span>去白底精细参数</span></div>
+            <div class="row"><label for="iSoft">边缘软度</label><input type="range" id="iSoft" min="0" max="60" value="18"><output id="iSoftV">18</output></div>
+            <div class="row"><label for="iFeather">边缘羽化</label><input type="range" id="iFeather" min="0" max="4" value="1"><output id="iFeatherV">1</output></div>
+            <div class="row"><label for="iDespeckle">去噪强度</label><input type="range" id="iDespeckle" min="0" max="200" value="12"><output id="iDespeckleV">12</output></div>
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" id="iKeepInnerWhite" checked>
+              <span style="flex:1;font-weight:600;font-size:12.5px">保护图标内部白色 <span class="hint">不抠白字/眼白</span></span>
+            </label>
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" id="iForceMatte">
+              <span style="flex:1;font-weight:600;font-size:12.5px">对透明图仍强制去纯色底</span>
+            </label>
+            <button class="toggle" id="iReset" type="button" style="margin-top:6px">恢复默认参数</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="stage">
+        <div class="stage-head">
+          <div class="ttl-wrap">
+            <span class="ttl">1:1 图标预览</span>
+            <span class="hint" id="hint5">等待导入图片或 SVG</span>
+          </div>
+          <div class="btnrow">
+            <button class="btn ghost sm hidden" id="import5" type="button">换图</button>
+            <button class="btn sm" id="run5" type="button" disabled>生成图标</button>
+            <button class="btn ghost sm hidden" id="dl5" type="button" disabled>下载 PNG</button>
+            <button class="btn ghost sm hidden" id="dl5Ico" type="button" disabled>下载 ICO</button>
+          </div>
+        </div>
+
+        <div class="inspect-bar hidden" id="iconPreviewBar">
+          <div class="inspect-seg" id="iconBackdropSeg" role="group" aria-label="预览底色">
+            <button type="button" data-bg="checker" class="on">透明棋盘格</button>
+            <button type="button" data-bg="light">浅色桌面</button>
+            <button type="button" data-bg="dark">深色桌面</button>
+          </div>
+          <span class="hint" id="iconSizeBadge">512 × 512 px</span>
+        </div>
+
+        <div class="progress" id="prog5" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="progress-track"><i class="progress-fill"></i></div>
+          <span class="progress-label">准备中</span>
+        </div>
+
+        <div class="stage-body" id="stage5">
+          <div class="empty empty-drop" id="emptyDrop5">
+            <div class="big">
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
+              </svg>
+            </div>
+            <div>点击选择，或拖拽图片 / SVG 到此处制作 1:1 图标</div>
+            <div class="sub">支持 PNG · JPG · WebP · SVG · 可选去白底或保留底色，严格 1:1 输出 PNG 与 Windows ICO</div>
+            <div class="empty-actions">
+              <button class="btn sm" id="pick5Btn" data-pick="1" type="button">选择图片 / SVG</button>
+              <button class="btn ghost sm hidden" id="fromR2v5" type="button">导入「位图→矢量」结果</button>
+              <button class="btn ghost sm" id="demo5" type="button">载入示例图标</button>
+            </div>
+          </div>
+        </div>
+        <div class="stats hidden" id="stats5"></div>
       </div>
     </div>
   </section>

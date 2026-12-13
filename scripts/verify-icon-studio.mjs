@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+/* 单元测试：校验 icon-studio.js 的纯像素/几何构图与 Windows .ico 二进制封装 */
+
+import {
+  ICO_SIZES,
+  sampleBorderColor,
+  findSubjectBounds,
+  computeSquarePlan,
+  protectInteriorFromMatte,
+  buildIcoBytes
+} from '../icon-studio.js';
+
+let fail = 0;
+const ok = (cond, msg) => {
+  console.log((cond ? '  ✓ ' : '  ✗ ') + msg);
+  if (!cond) fail++;
+};
+
+/* 1. 构造 100x60 图像：白底 + 偏心蓝色块 [20..59, 10..49] */
+{
+  const w = 100, h = 60;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    rgba[i * 4] = 255; rgba[i * 4 + 1] = 255; rgba[i * 4 + 2] = 255; rgba[i * 4 + 3] = 255;
+  }
+  for (let y = 10; y < 50; y++) {
+    for (let x = 20; x < 60; x++) {
+      const i = (y * w + x) * 4;
+      rgba[i] = 60; rgba[i + 1] = 100; rgba[i + 2] = 230; rgba[i + 3] = 255;
+    }
+  }
+  const bg = sampleBorderColor(rgba, w, h);
+  ok(bg[0] === 255 && bg[1] === 255 && bg[2] === 255, `边缘底色采样正确（${bg.join(',')}）`);
+
+  const bColor = findSubjectBounds(rgba, w, h, { mode: 'color', bgColor: bg, colorTol: 20 });
+  ok(!bColor.empty && bColor.x === 20 && bColor.y === 10 && bColor.w === 40 && bColor.h === 40,
+    `不去白底主体包围盒精确（${bColor.x},${bColor.y} ${bColor.w}×${bColor.h}）`);
+}
+
+/* 2. 透明底主体扫描 + 空画布安全回退 */
+{
+  const w = 80, h = 40;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  const emptyB = findSubjectBounds(rgba, w, h, { mode: 'alpha' });
+  ok(emptyB.empty && emptyB.w === w && emptyB.h === h, '全透明图安全回退整幅边界');
+
+  for (let y = 8; y < 28; y++) {
+    for (let x = 15; x < 55; x++) {
+      const i = (y * w + x) * 4;
+      rgba[i] = 120; rgba[i + 1] = 80; rgba[i + 2] = 240; rgba[i + 3] = 255;
+    }
+  }
+  const bAlpha = findSubjectBounds(rgba, w, h, { mode: 'alpha' });
+  ok(!bAlpha.empty && bAlpha.x === 15 && bAlpha.y === 8 && bAlpha.w === 40 && bAlpha.h === 20,
+    `透明底主体包围盒精确（${bAlpha.x},${bAlpha.y} ${bAlpha.w}×${bAlpha.h}）`);
+
+  /* 3. 严格 1:1 构图规划（40×20 主体放入 512×512，留白 8%）：等比不拉伸且严格居中 */
+  const planCrop = computeSquarePlan(w, h, bAlpha, 512, { fitMode: 'crop', paddingPct: 8 });
+  const expectedInner = 512 * 0.84;
+  ok(planCrop.size === 512 && Math.abs(planCrop.dw - expectedInner) < 0.01 && Math.abs(planCrop.dh - expectedInner / 2) < 0.01,
+    `1:1 紧贴裁切等比缩放无变形（${planCrop.dw.toFixed(1)}×${planCrop.dh.toFixed(1)}）`);
+  ok(Math.abs(planCrop.dx - (512 - planCrop.dw) / 2) < 0.01 && Math.abs(planCrop.dy - (512 - planCrop.dh) / 2) < 0.01,
+    '1:1 主体水平/垂直严格居中');
+
+  const planContain = computeSquarePlan(800, 400, bAlpha, 256, { fitMode: 'contain', paddingPct: 0 });
+  ok(planContain.sx === 0 && planContain.sy === 0 && planContain.sw === 800 && planContain.sh === 400
+    && Math.abs(planContain.dw - 256) < 0.01 && Math.abs(planContain.dh - 128) < 0.01,
+    '保持原构图模式不裁切原图且无拉伸');
+}
+
+/* 4. Windows .ico 二进制封装校验 */
+{
+  const frames = ICO_SIZES.map((sz, idx) => ({
+    size: sz,
+    bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, idx, sz & 0xff])
+  }));
+  const ico = buildIcoBytes(frames);
+  const view = new DataView(ico.buffer, ico.byteOffset, ico.byteLength);
+  const expectedLen = 6 + frames.length * 16 + frames.reduce((s, f) => s + f.bytes.length, 0);
+  ok(ico.length === expectedLen, `ICO 总字节数精确（${ico.length} B）`);
+  ok(view.getUint16(0, true) === 0 && view.getUint16(2, true) === 1 && view.getUint16(4, true) === ICO_SIZES.length,
+    `ICO 文件头魔数与帧数正确（type=1, count=${ICO_SIZES.length}）`);
+  const lastEntry = 6 + (frames.length - 1) * 16;
+  ok(ico[lastEntry] === 0 && ico[lastEntry + 1] === 0, '256×256 目录项按 ICO 规范写 0×0');
+  const firstOffset = view.getUint32(6 + 12, true);
+  ok(firstOffset === 6 + frames.length * 16 && ico[firstOffset] === 0x89 && ico[firstOffset + 1] === 0x50,
+    'ICO 首帧偏移与 PNG 魔数对齐');
+}
+
+/* 5. 外部连通去白底保护测试：外围白底透明，图标内部封闭白星保持不透明 */
+{
+  const w = 60, h = 60;
+  const src = new Uint8ClampedArray(w * h * 4);
+  const matte = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const inBox = x >= 10 && x < 50 && y >= 10 && y < 50;
+      const inStar = x >= 24 && x < 36 && y >= 24 && y < 36;
+      if (inStar) {
+        // 图标内部白色图形：原始为不透明白，全局去白底会把它抠成 alpha=0
+        src[i] = 255; src[i + 1] = 255; src[i + 2] = 255; src[i + 3] = 255;
+        matte[i] = 255; matte[i + 1] = 255; matte[i + 2] = 255; matte[i + 3] = 0;
+      } else if (inBox) {
+        // 图标紫色主体
+        src[i] = 139; src[i + 1] = 111; src[i + 2] = 240; src[i + 3] = 255;
+        matte[i] = 139; matte[i + 1] = 111; matte[i + 2] = 240; matte[i + 3] = 255;
+      } else {
+        // 外围白底：原始不透明白，全局去白底已抠透明
+        src[i] = 255; src[i + 1] = 255; src[i + 2] = 255; src[i + 3] = 255;
+        matte[i] = 255; matte[i + 1] = 255; matte[i + 2] = 255; matte[i + 3] = 0;
+      }
+    }
+  }
+  protectInteriorFromMatte(src, matte, w, h, 3);
+  const cornerA = matte[(2 * w + 2) * 4 + 3];
+  const centerIdx = (30 * w + 30) * 4;
+  ok(cornerA === 0, `外围白底保持透明（alpha=${cornerA}）`);
+  ok(matte[centerIdx + 3] === 255 && matte[centerIdx] === 255,
+    `图标内部封闭白块受保护不被误抠（rgba=${matte[centerIdx]},${matte[centerIdx + 1]},${matte[centerIdx + 2]},${matte[centerIdx + 3]}）`);
+}
+
+process.exit(fail ? 1 : 0);

@@ -578,10 +578,11 @@ function updateAdvSummary() {
 }
 
 function updateOutputSummaries() {
+  const sumOpt = $('#sumOpt');
   const optSvgo = $('#optSvgo');
-  if (optSvgo) {
+  if (sumOpt && optSvgo) {
     const prec = $('#optPrec');
-    $('#sumOpt').textContent = (optSvgo.checked ? 'SVGO 开' : '本地优化')
+    sumOpt.textContent = (optSvgo.checked ? 'SVGO 开' : '本地优化')
       + ' · 精度 ' + (prec ? prec.value : '2');
   }
   updateAdvSummary();
@@ -674,9 +675,7 @@ const FOLD_GROUPS = {};
 const FOLD_ROOTS = [];
 
 /** 内容（预设/模板/参数）渲染后高度会变，需重新校准展开态高度，否则底部被裁 */
-function syncFoldHeights() {
-  for (const r of FOLD_ROOTS) { if (r && r._syncHeight) r._syncHeight(); }
-}
+function syncFoldHeights() {}
 
 function wireFold(rootId, defaultOpen = false, group = null) {
   const root = document.getElementById(rootId);
@@ -774,9 +773,9 @@ const PRESETS = {
 
 const SCHEMA = {
   vtracer: [
-    { key: 'filterSpeckle', label: '去噪强度（越小越保细节）', min: 0, max: 32, step: 1, def: 8 },
-    { key: 'layerDifference', label: '色层差异（越大色层越少）', min: 0, max: 64, step: 1, def: 16 },
-    { key: 'maxColors', label: '最大色数（0 为不限）', min: 0, max: 64, step: 1, def: 0 },
+    { key: 'filterSpeckle', label: '去噪强度（越小越细）', min: 0, max: 32, step: 1, def: 8 },
+    { key: 'layerDifference', label: '色层差异（越大越少）', min: 0, max: 64, step: 1, def: 16 },
+    { key: 'maxColors', label: '最大色数（0 不限）', min: 0, max: 64, step: 1, def: 0 },
     { key: 'cornerThreshold', label: '拐角阈值', min: 0, max: 180, step: 1, def: 60 },
     { key: 'lengthThreshold', label: '细节保留度', min: 0, max: 20, step: 1, def: 4 }
   ],
@@ -1484,6 +1483,7 @@ async function runVectorize(force) {
     showNotice('转换失败：' + (err && err.message ? err.message : err), 'err');
   } finally {
     restore();
+    btn.textContent = S1.svg ? '重新转换' : '开始转换';
     vectorRunActive = false;
     if (vectorRunPending) {
       vectorRunPending = false;
@@ -1534,7 +1534,8 @@ function clearS1() {
   PROG[1].reset();
   $('#file1').innerHTML = '';
   $('#run1').disabled = true;
-  setStageButtons(['#import1', '#rerun1', '#dl1', '#copy1'], false);
+  $('#run1').textContent = '开始转换';
+  setStageButtons(['#import1', '#dl1', '#copy1'], false);
   $('#dl1').disabled = true;
   $('#copy1').disabled = true;
   $('#hint1').textContent = '等待导入图片';
@@ -1563,7 +1564,8 @@ const onFile1 = async file => {
     PROG[1].reset();
     fileTag($('#file1'), file, clearS1);
     $('#run1').disabled = false;
-    setStageButtons(['#import1', '#rerun1', '#dl1', '#copy1'], true);
+    $('#run1').textContent = '开始转换';
+    setStageButtons(['#import1', '#dl1', '#copy1'], true);
     $('#dl1').disabled = true;
     $('#copy1').disabled = true;
     $('#hint1').textContent = `${S1.w} × ${S1.h} · 待转换`;
@@ -1894,7 +1896,7 @@ function updateRecommendation() {
   $('#recoMeta').textContent = meta.join(' · ');
   $('#recoReason').textContent = reco.reason;
   const btn = $('#recoApply');
-  btn.querySelector('.p1').textContent = '套用推荐：' + tpl.name;
+  btn.querySelector('.p1').textContent = '套用：' + tpl.name;
   btn.onclick = () => applyTemplate(tpl);
 }
 
@@ -1908,8 +1910,7 @@ $('#advToggle').addEventListener('click', () => {
   syncFoldHeights();
 });
 
-$('#run1').addEventListener('click', () => runVectorize(false));
-$('#rerun1').addEventListener('click', () => runVectorize(true));
+$('#run1').addEventListener('click', () => runVectorize(!!S1.svg));
 $('#svgoOn').addEventListener('change', () => { S1.lastKey = ''; updateAdvSummary(); });
 
 $('#viewSeg').addEventListener('click', e => {
@@ -2826,27 +2827,31 @@ function makeMatteDemo() {
 
 /* ============================ 启动 ============================ */
 
-wireDevPanel();
-const nClose = $('#noticeClose');
-if (nClose) nClose.addEventListener('click', hideNotice);
-/* 位图页：高级微调折叠卡片与内部切换 */
-wireFold('foldAdv', false);
-wireSetTabs();
-/* 优化页：折叠卡片手风琴 */
-wireFold('foldPost3', false, 'settings3');
-wireFold('foldOpt', true, 'settings3');
-
-/* 「高级微调」折叠区：子面板切换 */
-function wireSetTabs() {
-  $$('#setTabs .set-tab').forEach(tab => {
+/** 通用侧栏/子面板切换 helper：共用同一切换逻辑与 ARIA 同步 */
+function wirePaneTabs(tabSelector, paneSelector, tabKey, paneKey) {
+  const tabs = $$(tabSelector);
+  const panes = $$(paneSelector);
+  tabs.forEach(tab => {
     tab.addEventListener('click', () => {
-      const target = tab.dataset.set;
-      $$('#setTabs .set-tab').forEach(t => t.classList.toggle('on', t === tab));
-      $$('#foldAdv .set-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === target));
-      syncFoldHeights();
+      const target = tab.dataset[tabKey];
+      tabs.forEach(t => {
+        const on = t === tab;
+        t.classList.toggle('on', on);
+        if (t.hasAttribute('aria-selected')) t.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      panes.forEach(p => p.classList.toggle('on', p.dataset[paneKey] === target));
     });
   });
 }
+
+wireDevPanel();
+const nClose = $('#noticeClose');
+if (nClose) nClose.addEventListener('click', hideNotice);
+
+wirePaneTabs('#modeTabs .set-tab', '#r2vSidebar .mode-pane', 'mode', 'mpane');
+wirePaneTabs('#setTabs .set-tab', '#foldAdv .set-pane', 'set', 'pane');
+wirePaneTabs('#matteModeTabs .set-tab', '#matteSidebar .mode-pane', 'mode', 'mpane');
+wirePaneTabs('#optModeTabs .set-tab', '#optSidebar .mode-pane', 'mode', 'mpane');
 renderPresets();
 renderParams();
 renderTemplates();

@@ -1,7 +1,7 @@
 # VectorKit v9 演进总纲（UI 工作台 + 软件图标生成 + 自研亚像素引擎路线）
 
 > **单一事实来源（防上下文淹没）**：本文档统筹后续演进方向与边界定义；新对话/切换模型交接请同时阅读 [`HANDOVER_NEXT_MODEL.md`](./HANDOVER_NEXT_MODEL.md)。
-> - **当前演进版本**：**`v10.0`**（`<linearGradient>` + `<radialGradient>` 全渐变亚像素精绘引擎 + 全软件 5 大工作台最优默认参数 + 全平台软件图标套件 + Cloudflare R2 自托管 AI 复杂抠图 + 全面审查与里程碑发行；详见 [`PLAN_V99_V100.md`](./PLAN_V99_V100.md)）
+> - **当前演进版本**：**`v10.2`**（`<linearGradient>` + `<radialGradient>` 全渐变亚像素精绘引擎 + 全软件 5 大工作台最优默认参数 + 全平台软件图标套件 + Cloudflare R2 自托管按需 AI 2× 高清修复（WebGPU 加速）与 AI 复杂抠图 + 全仓文档齐备；详见 [`PLAN_V99_V100.md`](./PLAN_V99_V100.md) 与 [`PLAN_AI_UPSCALE_V101.md`](./PLAN_AI_UPSCALE_V101.md)）
 > - **重构前历史回滚点**：**`v8.8`**（提交 `1c12930`，已打 Git Tag `v8.8` 与 GitHub Release，Cloudflare Pages 部署 `70406edc`）
 
 ---
@@ -31,7 +31,7 @@
 ### 1.3 必须保留的界面与风格基线
 
 - **视觉语言**：淡紫粘土型态（Claymorphism，遵循 [`DESIGN.md`](./DESIGN.md) 配色与阴影令牌，含暖紫深色模式）
-- **顶栏五大工作台**：`位图→矢量`、`矢量→位图`、`去背景`、`优化`、以及即将新增的 **`图标生成`**
+- **顶栏五大工作台**：`位图→矢量`、`矢量→位图`、`去背景`、`优化`、`图标生成`
 - **桌面一屏免滚规范（`v9.1` 起）**：顶栏单行集成导航；右侧舞台为唯一上传区；主操作钮置于 `.stage-head`；桌面端 `100dvh` 锁定无外层整页滚动。
 
 ---
@@ -43,7 +43,7 @@
 | 来源 | 许可 / 载体 | 可直接复用的核心机制 |
 |---|---|---|
 | **zavants/VectorFree** | MIT / Apache-2.0（Rust） | ① CIE Lab 加权 K-Means 调色板 + 细碎过渡边缘吸收（`src/palette.rs`）<br>② **交汇点切分边界图**（`src/trace.rs`）<br>③ 基于 Diebel (2008) 论文的抗锯齿覆盖率**亚像素边界反解**（`src/snap.rs`）<br>④ **Taubin 无收缩平滑 + Schneider 贝塞尔拟合**（`src/fit.rs`） |
-| **storytold/vectorcraft** | Apache-2.0（Rust `crates/trace`） | Marching Squares 半边行走 + 交汇点切段保证相邻面共用曲线 + 直线/正圆图元还原 + 角点保留；仓库已有半成品原型 [subpx.js](../../subpx.js) 与 [bezierfit.js](../../bezierfit.js) |
+| **storytold/vectorcraft** | Apache-2.0（Rust `crates/trace`） | Marching Squares 半边行走 + 交汇点切段保证相邻面共用曲线 + 直线/正圆图元还原 + 角点保留；仓库已有半成品原型 [subpx.js](../subpx.js) 与 [bezierfit.js](../bezierfit.js) |
 | **Vector Magic 逆向参考** | 仓库内已归档（[03_VM算法参考.md](./handover/2026-11-07/03_VM算法参考.md)） | ① 四项轮廓能量：弧长归一化先验 + **L1 转角能量** $|\hat{u}-\hat{v}|$（**保尖角、消阶梯的核心**）+ 逐边气压 + **0.7px 死区 IRLS 数据项**<br>② 三阶段非线性共轭梯度求解<br>③ 节点 + 双侧手柄构造与 C1 共线拉平 + 共线合并直线 |
 
 **严禁重踩的坑**（见 [`NEGATIVE_RESULTS.md`](./NEGATIVE_RESULTS.md)）：
@@ -97,6 +97,13 @@
 
 - **`v9.9` `<radialGradient>` 径向渐变引擎 + 全软件默认参数寻优**：新增 4×4 各向同性二次曲面闭式圆心 + 阻尼 Gauss-Newton 径向渐变与自适应 2/3 色标拟合；基于 4 图多指标扫参校准精绘容差（`0.53`）与描边补偿（`0.20`）、修复 `高保真细节` 预设（节点 `-94%`、平均 PSNR `+0.70 dB`）、校准 Tab 3/5 去白底默认值（轮廓保留率 `+17.2%`）、修复 Tab 4 默认无损压缩与 SVGO v4 配置。
 - **`v10.0` 全项目全面审查与正式里程碑发行**：修复 `resvg` / `ImageBitmap` / `ort.Tensor` 内存泄漏、清理历史死代码、补齐边界守卫与永久审查守护断言、刷新文档并发布 `v10.0` GitHub Release。
+
+### Phase 5 · `v10.1` – `v10.2`：AI 2× 超分去噪外挂、WebGPU 加速与全仓文档收口（已完成）
+
+> 详细盲测与架构设计见 [`PLAN_AI_UPSCALE_V101.md`](./PLAN_AI_UPSCALE_V101.md)。
+
+- **`v10.1` 轻量 AI 2× 高清修复外挂 + ORT 1.22 WebGPU 加速**：基于压缩糊图与低清小图三模型盲测选用 `2xNomosUni_compact_otf_medium.onnx`（2.30 MB，CC-BY-4.0）托管至 R2；搭建共享 `ai-runtime.js`（WebGPU 优先、WASM SIMD 自动回退）与分块透明保真 `ai-upscale.js`，压缩图 SVG 还原度 `+2.24 dB`、WebGPU 提速 `6.9×`，并同步将 `IS-Net` 升级至 ORT 1.22 WASM SIMD（提速 ~26%）。
+- **`v10.2` README 视觉重构与全仓文档对齐**：美化根 `README.md`（首屏徽章 + Mermaid 架构图 + 实测指标表），修复全仓 9 处失效相对链接并同步更新文档索引与交接基线。
 
 ---
 

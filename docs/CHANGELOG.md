@@ -4,6 +4,18 @@
 > （例：第 10 版 = `v1.0`，第 20 版 = `v2.0`，第 43 版 = `v4.3`）；**不出现三段式版本号**。
 > 2026-10-08 已按此规则对全部历史条目统一重编号。
 
+## [10.2] - 2026-12-14
+
+### README 全面视觉重构与全仓 38 份文档链接/基线一致性校订
+
+完成本地与云端全仓文档深度审查（覆盖 38 份 Markdown 文档、GitHub、Cloudflare Pages 与 R2 模型仓）：
+
+- **重构美化根 [`README.md`](../README.md)**：新增居中图标视觉首屏、状态徽章、五大工作台速览表、Mermaid 端到端架构流程图、量化实测对比表、按需 AI 外挂隐私对照表与清晰项目目录树。
+- **修复全部 9 处失效相对路径链接**：
+  - 修复 `docs/CHANGELOG.md` 历史条目中 7 处误带 `docs/` 前缀及缺少 `../` 前缀的相对链接（`PLAN_QUALITY_2026-11-07.md`、`handover/2026-11-07/05..07`、`../LICENSE`、`../THIRD-PARTY-NOTICES.md`）；
+  - 修复 `docs/PLAN_ROADMAP_V9.md` 中 2 处错误层级链接（`../../subpx.js`、`../../bezierfit.js` → `../subpx.js`、`../bezierfit.js`）。
+- **同步 3 份核心索引与交接文档至最新基线**：刷新 [`docs/README.md`](./README.md)（补齐 `v9.3`–`v10.1` 全部规划与实测文档索引并更新完成状态）、[`docs/HANDOVER_NEXT_MODEL.md`](./HANDOVER_NEXT_MODEL.md)（同步 R2 v2 运行时、`ai-runtime.js`/`ai-upscale.js` 与最新基线）及 [`docs/PLAN_ROADMAP_V9.md`](./PLAN_ROADMAP_V9.md)（补入 Phase 5 `v10.1`–`v10.2` 演进记录）。
+
 ## [10.1] - 2026-12-14
 
 ### 轻量 AI 2× 高清修复外挂（R2 自托管）+ ORT 1.22.0 WebGPU 硬件加速
@@ -371,7 +383,7 @@ viewBox、DXF 比例、描边还原、9 个模板的 fillSnap 下发）。
 用户实测反馈四个问题：碎块多、边缘白边化且锯齿、丢失多、色块没有合并；
 并追问是否需要「纯本地桌面化」。
 
-新增 [`docs/PLAN_QUALITY_2026-11-07.md`](docs/PLAN_QUALITY_2026-11-07.md)：
+新增 [`docs/PLAN_QUALITY_2026-11-07.md`](./PLAN_QUALITY_2026-11-07.md)：
 
 - **回答平台疑问**：不是 Web 限制。VM 网页版与桌面版跑同一套引擎，质量相同；
   我们差在算法层（分割 + 联合边界）。桌面化只解决打包/多线程，不解决画质
@@ -514,7 +526,7 @@ UI 实测（Edge headless，逐个点击 8 个模板读实际滑杆值）：**8/
 | ×3 | ×3（最细 · 慢） | **×3（仅线稿；扁平图会变差）** |
 | 悬浮说明 | 只提 ×2 收益 | 写明 ×2 四图不亏；×3 在线稿 +3.7dB 但碎块 2.5×、体积 5.7×、耗时 ×19，**扁平图 −2dB、纹理图 −0.4dB**；×4 更差 |
 
-依据：[`docs/handover/2026-11-07/06_分辨率档位复测.md`](docs/handover/2026-11-07/06_分辨率档位复测.md)
+依据：[`docs/handover/2026-11-07/06_分辨率档位复测.md`](./handover/2026-11-07/06_分辨率档位复测.md)
 
 #### 三、影响与部署
 
@@ -563,7 +575,7 @@ UI 实测（Edge headless，逐个点击 8 个模板读实际滑杆值）：**8/
 
 #### 文档
 
-新增 [`docs/handover/2026-11-07/07_卡死与长任务审查.md`](docs/handover/2026-11-07/07_卡死与长任务审查.md)：
+新增 [`docs/handover/2026-11-07/07_卡死与长任务审查.md`](./handover/2026-11-07/07_卡死与长任务审查.md)：
 静态审查表、实测数据、修复细节、保留项与复跑方法（含 Windows 下 Playwright ESM 路径踩坑）。
 同步 `PLAN_HANDOVER_2026-11-07.md` 阶段 0 与进度表。
 
@@ -593,7 +605,7 @@ UI 实测（Edge headless，逐个点击 8 个模板读实际滑杆值）：**8/
 
 #### 文档与待决策
 
-- 新增 [`docs/handover/2026-11-07/06_分辨率档位复测.md`](docs/handover/2026-11-07/06_分辨率档位复测.md)
+- 新增 [`docs/handover/2026-11-07/06_分辨率档位复测.md`](./handover/2026-11-07/06_分辨率档位复测.md)
   （含复跑命令与「PowerShell 变量名不区分大小写」的踩坑记录）
 - 同步 `PLAN_HANDOVER_2026-11-07.md`（阶段 2b / 进度表）、
   `PLAN_REVIEW_2026-10-13.md`（待办第 8 项关闭、新增第 9 项）、
@@ -693,7 +705,7 @@ va = +0.005265   vb = -0.006165   va+vb+C2 ≈ 0   → 局部 SSIM = 195412
 #### 归档与文档
 
 - 3 张测试图归档到 `docs/assets/verify/`
-- 新增 [`docs/handover/2026-11-07/05_阶段2_多图复测.md`](docs/handover/2026-11-07/05_阶段2_多图复测.md)
+- 新增 [`docs/handover/2026-11-07/05_阶段2_多图复测.md`](./handover/2026-11-07/05_阶段2_多图复测.md)
 - 复跑脚本归档到 `docs/handover/2026-11-07/scripts/`
   （`refit.mjs`、`perceptual-eval.mjs`、`prep_wb.py`、`png2raw.py`、`shared_edges.py`、`anchor_coincidence.py`）
 - 同步 `PLAN_HANDOVER_2026-11-07.md`（阶段 2 完成 / 阶段 3 关闭 / 5 条决策）、
@@ -766,7 +778,7 @@ va = +0.005265   vb = -0.006165   va+vb+C2 ≈ 0   → 局部 SSIM = 195412
 
 #### 许可与文档
 
-- 新增 [LICENSE](LICENSE)（MIT）与 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- 新增 [LICENSE](../LICENSE)（MIT）与 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)
   （列明 VTracer MIT/Apache-2.0、Potrace GPL-2.0、resvg MPL-2.0、SVGO MIT、ImageTracer Unlicense、Paper.js MIT）
 - 开发者面板邮箱更新为 `koka2996978242@outlook.com`
 - 修正计划文档状态漂移：`PLAN_HIGH_FIDELITY` 头部由"诊断完成/未改代码"改为实际执行状态；

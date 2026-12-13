@@ -214,6 +214,9 @@ export async function ensureAiMatteSession(onProgress) {
  * @returns {Promise<{ imageData: ImageData, ms: number, fromCache: boolean }>}
  */
 export async function removeBackgroundAi(srcImageData, opts = {}) {
+  if (!srcImageData || !srcImageData.data || srcImageData.width < 1 || srcImageData.height < 1) {
+    throw new Error('无效的输入图像数据');
+  }
   const t0 = performance.now();
   const onProgress = opts.onProgress;
   const { ort, session, fromCache } = await ensureAiMatteSession(onProgress);
@@ -238,61 +241,68 @@ export async function removeBackgroundAi(srcImageData, opts = {}) {
   const tensorData = rgbaToIsnetTensor(inRgba, S);
   const inputName = session.inputNames[0];
   const outputName = session.outputNames[0];
-  const feeds = { [inputName]: new ort.Tensor('float32', tensorData, [1, 3, S, S]) };
+  const inputTensor = new ort.Tensor('float32', tensorData, [1, 3, S, S]);
+  const feeds = { [inputName]: inputTensor };
 
   onProgress?.(82, '本地 AI 推理主体蒙版');
-  const results = await session.run(feeds);
-  const outTensor = results[outputName];
-  if (!outTensor || !outTensor.data) throw new Error('AI 抠图模型输出异常');
-
-  const dims = outTensor.dims || [1, 1, S, S];
-  const mh = dims[dims.length - 2] || S;
-  const mw = dims[dims.length - 1] || S;
-  const alphaSmall = normalizeMaskToAlpha(outTensor.data, { lowCut: 0.05, highCut: 0.95 });
-
-  onProgress?.(92, '合成高精透明通道');
-  // 将 1024×1024 软蒙版经浏览器双线性平滑映射回原始分辨率
-  const maskCanvas = document.createElement('canvas');
-  maskCanvas.width = mw; maskCanvas.height = mh;
-  const maskCtx = maskCanvas.getContext('2d');
-  const maskImg = maskCtx.createImageData(mw, mh);
-  for (let i = 0; i < alphaSmall.length; i++) {
-    const p = i * 4;
-    const a = alphaSmall[i];
-    maskImg.data[p] = a;
-    maskImg.data[p + 1] = a;
-    maskImg.data[p + 2] = a;
-    maskImg.data[p + 3] = 255;
-  }
-  maskCtx.putImageData(maskImg, 0, 0);
-
-  const fullMaskCanvas = document.createElement('canvas');
-  fullMaskCanvas.width = w; fullMaskCanvas.height = h;
-  const fmCtx = fullMaskCanvas.getContext('2d', { willReadFrequently: true });
-  fmCtx.imageSmoothingEnabled = true;
-  fmCtx.imageSmoothingQuality = 'high';
-  fmCtx.drawImage(maskCanvas, 0, 0, w, h);
-  const fullMask = fmCtx.getImageData(0, 0, w, h).data;
-
-  const outData = new Uint8ClampedArray(srcImageData.data);
-  for (let i = 0, n = w * h; i < n; i++) {
-    const p = i * 4;
-    const origA = outData[p + 3];
-    const aiA = fullMask[p];
-    const finalA = origA < 255 ? Math.round((origA * aiA) / 255) : aiA;
-    outData[p + 3] = finalA;
-    if (finalA === 0) {
-      outData[p] = 0; outData[p + 1] = 0; outData[p + 2] = 0;
-    }
-  }
-
-  // 释放 WASM 张量内存（若支持 dispose）
+  let results = null;
   try {
-    for (const t of Object.values(results)) {
-      if (t && typeof t.dispose === 'function') t.dispose();
-    }
-  } catch {}
+    results = await session.run(feeds);
+    const outTensor = results[outputName];
+    if (!outTensor || !outTensor.data) throw new Error('AI 抠图模型输出异常');
 
-  const ms = performance.now() - t0;
-  return { imageData: new ImageData(outData, w, h), ms, fromCache };
+    const dims = outTensor.dims || [1, 1, S, S];
+    const mh = dims[dims.length - 2] || S;
+    const mw = dims[dims.length - 1] || S;
+    const alphaSmall = normalizeMaskToAlpha(outTensor.data, { lowCut: 0.05, highCut: 0.95 });
+
+    onProgress?.(92, '合成高精透明通道');
+    // 将 1024×1024 软蒙版经浏览器双线性平滑映射回原始分辨率
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = mw; maskCanvas.height = mh;
+    const maskCtx = maskCanvas.getContext('2d');
+    const maskImg = maskCtx.createImageData(mw, mh);
+    for (let i = 0; i < alphaSmall.length; i++) {
+      const p = i * 4;
+      const a = alphaSmall[i];
+      maskImg.data[p] = a;
+      maskImg.data[p + 1] = a;
+      maskImg.data[p + 2] = a;
+      maskImg.data[p + 3] = 255;
+    }
+    maskCtx.putImageData(maskImg, 0, 0);
+
+    const fullMaskCanvas = document.createElement('canvas');
+    fullMaskCanvas.width = w; fullMaskCanvas.height = h;
+    const fmCtx = fullMaskCanvas.getContext('2d', { willReadFrequently: true });
+    fmCtx.imageSmoothingEnabled = true;
+    fmCtx.imageSmoothingQuality = 'high';
+    fmCtx.drawImage(maskCanvas, 0, 0, w, h);
+    const fullMask = fmCtx.getImageData(0, 0, w, h).data;
+
+    const outData = new Uint8ClampedArray(srcImageData.data);
+    for (let i = 0, n = w * h; i < n; i++) {
+      const p = i * 4;
+      const origA = outData[p + 3];
+      const aiA = fullMask[p];
+      const finalA = origA < 255 ? Math.round((origA * aiA) / 255) : aiA;
+      outData[p + 3] = finalA;
+      if (finalA === 0) {
+        outData[p] = 0; outData[p + 1] = 0; outData[p + 2] = 0;
+      }
+    }
+
+    const ms = performance.now() - t0;
+    return { imageData: new ImageData(outData, w, h), ms, fromCache };
+  } finally {
+    // 释放输入与输出 WASM 张量内存（若支持 dispose）
+    try {
+      if (inputTensor && typeof inputTensor.dispose === 'function') inputTensor.dispose();
+      if (results) {
+        for (const t of Object.values(results)) {
+          if (t && typeof t.dispose === 'function') t.dispose();
+        }
+      }
+    } catch {}
+  }
 }

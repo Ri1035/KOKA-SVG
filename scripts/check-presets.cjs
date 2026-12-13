@@ -338,6 +338,27 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
   ok(!/precision-engine\.js/.test(build), 'precision-engine.js 未被误排除出线上包');
   ok(!/ai-matte\.js/.test(build), 'ai-matte.js 未被误排除出线上包');
 
+  /* v10.0 全面审查守护断言（防止内存泄漏、默认参数退化与重复 DOM ID 复发） */
+  const idSeen = new Set();
+  const dupIds = [];
+  for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+    if (idSeen.has(m[1])) dupIds.push(m[1]);
+    idSeen.add(m[1]);
+  }
+  ok(dupIds.length === 0, 'index.html 无重复 id（实得：' + (dupIds.join(',') || '无') + '）');
+  ok(/rendered\.free\(\)/.test(src) && /inst\.free\(\)/.test(src), 'renderWithResvg 正确释放 resvg WASM 内存');
+  ok(!/removeViewBox:\s*false/.test(src), '已清除 SVGO v4 废弃配置 removeViewBox 告警');
+  ok(!/id="mergeOn3" checked/.test(html) && /id="smoothEdge3" min="0" max="3" value="0"/.test(html),
+    'Tab 4 优化压缩默认无损（有损几何后处理默认关闭）');
+  ok(PRESETS.precision.detail.opts.kind === 'art_blended',
+    '高保真细节预设使用 art_blended 抗锯齿模式（避免 18 万节点退化）');
+  const precSrc = fs.readFileSync(path.join(root, 'precision-engine.js'), 'utf8');
+  ok(/opts\.strokeComp \? 0\.20 : 0/.test(precSrc), '精绘引擎 cutout 默认描边补偿宽度为实测最优 0.20');
+  const matteSrc = fs.readFileSync(path.join(root, 'matte.js'), 'utf8');
+  ok(!/\(b - kb\) \* 0\.11/.test(matteSrc) && /export function protectInteriorFromMatte/.test(matteSrc),
+    'matte.js 已修复蓝色通道色差低估并内置内部同色保护');
+  ok(/id="mKeepInner" checked/.test(html), 'Tab 3 去背景默认开启保护主体内部同色');
+
   /* 执行 icon-studio.js、precision-engine.js 与 ai-matte.js 纯逻辑单测 */
   for (const scriptName of ['scripts/verify-icon-studio.mjs', 'scripts/verify-precision.mjs', 'scripts/verify-ai-matte.mjs']) {
     const r = require('child_process').spawnSync(process.execPath,

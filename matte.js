@@ -80,12 +80,12 @@ function erodeAlpha(src, w, h, r) {
   }
   return src;
 }
-/** RGB 欧氏距离（带人眼权重） */
+/** 各向同性 RGB 通道均方根距离（范围 0–255，红/绿/蓝等权，避免亮黄/浅蓝主体被误判为白底） */
 function colorDist(r, g, b, kr, kg, kb) {
-  const dr = (r - kr) * 0.30;
-  const dg = (g - kg) * 0.59;
-  const db = (b - kb) * 0.11;
-  return Math.sqrt(dr * dr + dg * dg + db * db);
+  const dr = r - kr;
+  const dg = g - kg;
+  const db = b - kb;
+  return Math.sqrt((dr * dr + dg * dg + db * db) / 3);
 }
 
 function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
@@ -123,6 +123,79 @@ export function detectBackgroundColor(imageData) {
   };
 
   return [med(samples.map(s => s[0])), med(samples.map(s => s[1])), med(samples.map(s => s[2]))];
+}
+
+/**
+ * 保护被不透明主体完全包围的内部同色区域（如白衣、眼白、图标白字、高光）：
+ * 仅从图像四条外边界对透明背景执行 4-连通泛洪，并向外扩展半透明软边缓冲带；
+ * 未与外部背景连通的内部像素完整恢复原始不透明像素。
+ */
+export function protectInteriorFromMatte(srcRgba, matteRgba, w, h, transitionBand = 4) {
+  const n = w * h;
+  const ext = new Uint8Array(n);
+  const dist = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  let head = 0, tail = 0;
+
+  const trySeed = (p) => {
+    if (ext[p]) return;
+    if (matteRgba[p * 4 + 3] < 200) {
+      ext[p] = 1;
+      queue[tail++] = p;
+    }
+  };
+  for (let x = 0; x < w; x++) {
+    trySeed(x);
+    trySeed((h - 1) * w + x);
+  }
+  for (let y = 1; y < h - 1; y++) {
+    trySeed(y * w);
+    trySeed(y * w + (w - 1));
+  }
+
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % w, y = (p - x) / w;
+    const visit = (q) => {
+      if (ext[q] || matteRgba[q * 4 + 3] >= 200) return;
+      ext[q] = 1;
+      queue[tail++] = q;
+    };
+    if (x > 0) visit(p - 1);
+    if (x + 1 < w) visit(p + 1);
+    if (y > 0) visit(p - w);
+    if (y + 1 < h) visit(p + w);
+  }
+
+  head = 0;
+  const band = Math.max(1, Math.min(12, Math.round(transitionBand)));
+  while (head < tail) {
+    const p = queue[head++];
+    const d = dist[p];
+    if (d >= band) continue;
+    const x = p % w, y = (p - x) / w;
+    const nd = d + 1;
+    const relax = (q) => {
+      if (ext[q]) return;
+      ext[q] = 1;
+      dist[q] = nd;
+      queue[tail++] = q;
+    };
+    if (x > 0) relax(p - 1);
+    if (x + 1 < w) relax(p + 1);
+    if (y > 0) relax(p - w);
+    if (y + 1 < h) relax(p + w);
+  }
+
+  for (let p = 0; p < n; p++) {
+    if (ext[p]) continue;
+    const i = p * 4;
+    matteRgba[i] = srcRgba[i];
+    matteRgba[i + 1] = srcRgba[i + 1];
+    matteRgba[i + 2] = srcRgba[i + 2];
+    matteRgba[i + 3] = srcRgba[i + 3];
+  }
+  return matteRgba;
 }
 
 /**

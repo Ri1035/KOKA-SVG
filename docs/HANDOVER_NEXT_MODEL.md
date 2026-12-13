@@ -8,7 +8,7 @@
 
 - **本地工作目录**：`C:\Users\KOKA\Desktop\SVG`（Windows 11 + PowerShell 5.1；`core.autocrlf = true`，仓库源码主要为 CRLF）。
 - **GitHub 仓库**：`https://github.com/Ri1035/vectorkit`（默认分支 `main`，开发者 `Ri1035 <koka2996978242@outlook.com>`）。
-- **当前最新基线**：版本 **`v9.8`**（二阶亚像素精绘引擎 + `<linearGradient>` 微渐变自动拟合 + 纯 JS Web Worker `precision-worker.js` + 可视化调色板 + 全平台软件图标套件 `.icns`/桌面场景/单色/批量 + Cloudflare R2 `vectorkit-models` 自托管按需浏览器 AI 复杂抠图 `ai-matte.js`），已推送 `origin/main` 并部署到 Cloudflare Pages。
+- **当前最新基线**：版本 **`v10.0`**（里程碑发行版：二阶亚像素精绘引擎 + `<linearGradient>` / `<radialGradient>` 全渐变拟合 + 纯 JS Web Worker `precision-worker.js` + 全软件最优默认参数 + 全平台软件图标套件 `.icns`/桌面场景/单色/批量 + Cloudflare R2 `vectorkit-models` 自托管按需 AI 复杂抠图 + 全项目内存/安全/UX 审查加固），已推送 `origin/main`、部署 Cloudflare Pages 并打 `v10.0` GitHub Release。
 - **线上生产地址**：`https://vectorkit.pages.dev`（Cloudflare Pages 项目名 `vectorkit`，Branch `main`）；**专属 R2 AI 模型仓**：`vectorkit-models`（公开域名 `https://pub-fd9dfde9afe14a91be8d1ec991954f07.r2.dev/ai-matte/v1/`）。
 - **回滚基线标签**：`v8.8`（提交 `1c12930`，Git Tag + GitHub Release 已保留，仅在用户要求回退时使用）。
 

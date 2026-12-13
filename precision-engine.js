@@ -4007,6 +4007,9 @@ const nextTick = () => new Promise(r => setTimeout(r, 0));
  * @returns {Promise<{svg:string, colors:number, chains:number, shapes:number, upscale:number, palette:number[][], ms:number}>}
  */
 export async function vectorizePrecision(rgba, width, height, opts = {}) {
+  if (!rgba || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
+    throw new Error('无效的输入图像尺寸');
+  }
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
   const yieldUI = opts.yieldUI !== false && typeof setTimeout === 'function';

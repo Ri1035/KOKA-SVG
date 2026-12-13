@@ -7,9 +7,9 @@
 <meta name="theme-color" content="#171327" media="(prefers-color-scheme: dark)">
 <title>KOKA-VectorKit · 纯前端矢量转换工作台</title>
 <meta property="og:title" content="KOKA-VectorKit · 纯前端矢量转换工作台">
-<meta property="og:description" content="浏览器本地完成位图转 SVG、矢量转位图、SVG 优化压缩与纯色背景去除，文件不上传任何服务器。">
+<meta property="og:description" content="纯前端矢量与图标工作台：自研亚像素精绘引擎（支持线性/径向渐变）、1:1 软件图标套件（SVG/PNG/ICO/ICNS/ZIP）、AI 复杂背景抠图与 SVGO 无损压缩，文件全程保留在本地。">
 <meta name="author" content="KOKA (Ri1035)">
-<meta name="description" content="浏览器本地完成位图转 SVG、矢量转位图、SVG 优化压缩与纯色背景去除，文件不上传任何服务器。">
+<meta name="description" content="纯前端矢量与图标工作台：自研亚像素精绘引擎（支持线性/径向渐变）、1:1 软件图标套件（SVG/PNG/ICO/ICNS/ZIP）、AI 复杂背景抠图与 SVGO 无损压缩，文件全程保留在本地。">
 
 <link rel="icon" href="./public/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="./public/icon-light-32.png" sizes="32x32" type="image/png">
@@ -1393,6 +1393,10 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             <div class="row"><label for="mFeather">羽化</label><input type="range" id="mFeather" min="0" max="4" value="0"><output id="mFeatherV">0</output></div>
             <div class="row"><label for="mDespill">去色溢出</label><input type="range" id="mDespill" min="0" max="100" value="70"><output id="mDespillV">70</output></div>
             <div class="row"><label for="mDespeckle">去噪强度</label><input type="range" id="mDespeckle" min="0" max="200" value="12"><output id="mDespeckleV">12</output></div>
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" id="mKeepInner" checked>
+              <span style="flex:1;font-weight:600;font-size:12.5px">保护主体内部同色 <span class="hint">不抠白衣/眼白</span></span>
+            </label>
             <button class="toggle" id="mReset" type="button" style="margin-top:8px">恢复默认参数</button>
             </div>
           </div>
@@ -1447,7 +1451,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
               </svg>
             </div>
             <div>点击选择，或拖拽图片到此处去除背景</div>
-            <div class="sub">PNG · JPG · WebP · GIF · BMP · 本地颜色阈值抠图，适合白底 Logo 与印章</div>
+            <div class="sub">PNG · JPG · WebP · GIF · BMP · 支持纯色快速去底与 R2 本地 AI 复杂背景抠图</div>
             <div class="empty-actions">
               <button class="btn sm" id="pick4Btn" data-pick="1" type="button">选择图片</button>
               <button class="btn ghost sm" id="demo4" type="button">载入示例图</button>

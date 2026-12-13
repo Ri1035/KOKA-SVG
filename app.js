@@ -2,7 +2,7 @@
  * 引擎在主线程按需加载（见下方「引擎（懒加载）」章节） */
 
 import { restoreBackgroundColor, restoreProtectedColors } from './svg-compat.js';
-import { removeSolidBackground, detectBackgroundColor, flattenOnto, opaqueRatio } from './matte.js';
+import { removeSolidBackground, detectBackgroundColor, flattenOnto, opaqueRatio, protectInteriorFromMatte } from './matte.js';
 import { mergeSameColorPaths, restoreLostDetails, snapAdjacentBoundaries, unifyEqualRadiiInSvg } from './merge-paths.js';
 import { snapFillColors, dropBackgroundLayer, addStrokeCompensation } from './svg-enhance.js';
 import { preprocess, countColors } from './preprocess.js';
@@ -284,12 +284,16 @@ async function svgoOptimize(svg, config) {
 async function renderRgba(svg, width) {
   const { png, width: w, height: h } = await renderWithResvg(svg, width);
   const bmp = await createImageBitmap(new Blob([png], { type: 'image/png' }));
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(bmp, 0, 0, w, h);
-  return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h };
+  try {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0, w, h);
+    return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h };
+  } finally {
+    bmp.close && bmp.close();
+  }
 }
 
 async function renderWithResvg(svg, width, background) {
@@ -297,8 +301,14 @@ async function renderWithResvg(svg, width, background) {
   const o = { fitTo: { mode: 'width', value: width } };
   if (background && background !== 'transparent') o.background = background;
   const inst = new m.Resvg(svg, o);
-  const rendered = inst.render();
-  return { png: new Uint8Array(rendered.asPng()), width: rendered.width, height: rendered.height };
+  let rendered = null;
+  try {
+    rendered = inst.render();
+    return { png: new Uint8Array(rendered.asPng()), width: rendered.width, height: rendered.height };
+  } finally {
+    if (rendered && typeof rendered.free === 'function') rendered.free();
+    if (inst && typeof inst.free === 'function') inst.free();
+  }
 }
 
 /* ============================ 通用工具 ============================ */
@@ -487,7 +497,7 @@ function setStats(oldId, items) {
 function busy(btn, label) {
   const old = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = `<span class="spinner"></span>${label}`;
+  btn.innerHTML = `<span class="spinner"></span>${escapeHtml(label)}`;
   return () => { btn.disabled = false; btn.innerHTML = old; };
 }
 
@@ -609,7 +619,6 @@ $$('.tab').forEach(tab => {
       t.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     $$('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + target));
-    syncFoldHeights();
     try { S1.lastKey = ''; } catch (e) { /* 尚未初始化 */ }
     /* 按需预加载：切到对应页面时后台开始下载引擎，用户操作时已就绪 */
     if (target === 'v2r' || target === 'icon') loadEngine('resvg').catch(() => {});
@@ -662,38 +671,6 @@ function wireDevPanel() {
 
   setOpen(false);
 }
-
-/* ---------- 折叠区摘要 ---------- */
-
-function updateAdvSummary() {
-  const sum = $('#sumAdv');
-  if (!sum) return;
-  const eng = ENGINE_LABEL[S1.engine] || S1.engine;
-  const resEl = $('#preRes');
-  const resMap = { '0': '1×', auto: '自动×2', '2': '×2', '3': '×3' };
-  const resTxt = resEl ? (resMap[resEl.value] || resEl.value) : '自动×2';
-  const svgo = $('#svgoOn') && $('#svgoOn').checked ? 'SVGO 开' : 'SVGO 关';
-  sum.textContent = `${eng} · ${resTxt} · ${svgo}`;
-}
-
-function updateOutputSummaries() {
-  const sumOpt = $('#sumOpt');
-  const optSvgo = $('#optSvgo');
-  if (sumOpt && optSvgo) {
-    const prec = $('#optPrec');
-    sumOpt.textContent = (optSvgo.checked ? 'SVGO 开' : '本地优化')
-      + ' · 精度 ' + (prec ? prec.value : '2');
-  }
-  updateAdvSummary();
-}
-
-['#svgoOn', '#preRes', '#optSvgo', '#optPrec']
-  .forEach(sel => {
-    const el = $(sel);
-    if (el) el.addEventListener('change', updateOutputSummaries);
-  });
-const precEl = $('#optPrec');
-if (precEl) precEl.addEventListener('input', updateOutputSummaries);
 
 /* ---------- 图像预处理设置 ============================ */
 
@@ -760,73 +737,6 @@ $(PRE_UI.smooth).addEventListener('input', e => {
   });
 });
 updatePreSummary();
-
-/* ============================ 可折叠卡片 ============================
- * 用内联样式直接驱动（而非依赖 class 规则）：实测在部分环境下
- * `.collapsible.open .card-body` 虽然 matches() 为 true，但样式不会被应用，
- * 内联方式可稳定生效。
- *
- * 同一 group 的卡片为手风琴模式：同时只展开一个，展开新的自动收起旧的，
- * 避免左列全部展开后页面过长。收起状态靠卡片摘要行查看配置。
- */
-
-const FOLD_GROUPS = {};
-const FOLD_ROOTS = [];
-
-/** 内容（预设/模板/参数）渲染后高度会变，需重新校准展开态高度，否则底部被裁 */
-function syncFoldHeights() {}
-
-function wireFold(rootId, defaultOpen = false, group = null) {
-  const root = document.getElementById(rootId);
-  if (!root) return;
-  const head = root.querySelector('.card-head');
-  const body = root.querySelector('.card-body');
-  if (!head || !body) return;
-
-  let hTimer1 = null, hTimer2 = null;
-  const apply = (open) => {
-    clearTimeout(hTimer1);
-    clearTimeout(hTimer2);
-    root.classList.toggle('open', open);
-    head.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) {
-      if (group) {
-        (FOLD_GROUPS[group] || []).forEach(other => {
-          if (other !== root && other.classList.contains('open') && other._apply) other._apply(false);
-        });
-      }
-      const setH = () => {
-        if (!root.classList.contains('open')) return;
-        const h = body.scrollHeight;
-        body.style.maxHeight = h > 0 ? (h + 40) + 'px' : '1800px';
-      };
-      setH();
-      // 字体/图标加载完成后内容实际高度会变，二次校准避免底部被裁
-      hTimer1 = setTimeout(setH, 300);
-      hTimer2 = setTimeout(setH, 900);
-      body.style.opacity = '1';
-      body.style.marginTop = '14px';
-    } else {
-      body.style.maxHeight = '0px';
-      body.style.opacity = '0';
-      body.style.marginTop = '0px';
-    }
-  };
-  root._apply = apply;
-
-  if (group) (FOLD_GROUPS[group] = FOLD_GROUPS[group] || []).push(root);
-  FOLD_ROOTS.push(root);
-  apply(defaultOpen);
-  head.addEventListener('click', () => apply(!root.classList.contains('open')));
-
-  // 内容高度变化时（如切换引擎导致预设数量变化），同步展开态高度
-  root._syncHeight = () => {
-    if (root.classList.contains('open')) {
-      const h = body.scrollHeight;
-      body.style.maxHeight = h > 0 ? (h + 40) + 'px' : '1800px';
-    }
-  };
-}
 
 const ENGINE_LABEL = { precision: '精绘亚像素', vtracer: 'VTracer', potrace: 'Potrace', imagetracer: 'ImageTracer' };
 
@@ -961,7 +871,7 @@ function applySvgColorRemap(svgText, remap) {
   for (const [fromHex, toHex] of entries) {
     if (!fromHex || !toHex || fromHex.toLowerCase() === toHex.toLowerCase()) continue;
     const esc = fromHex.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(fill|stroke)=["']${esc}["']`, 'gi');
+    const re = new RegExp(`(fill|stroke|stop-color)=["']${esc}["']`, 'gi');
     out = out.replace(re, `$1="${toHex.toLowerCase()}"`);
   }
   return out;
@@ -1103,7 +1013,6 @@ function renderPresets() {
       host.appendChild(b);
     });
   }
-  syncFoldHeights();
 }
 
 function sliderRow(def, val, onChange) {
@@ -1792,7 +1701,16 @@ async function runVectorize(force) {
     {
       const parts = [];
       if (isPrecision && precMeta) {
-        parts.push(`精绘 · ${precMeta.colors} 色${precMeta.gradients ? `（含 ${precMeta.gradients} 渐变）` : ''}`);
+        let gTag = '';
+        if (precMeta.gradients) {
+          const lin = precMeta.linearGradients || 0;
+          const rad = precMeta.radialGradients || 0;
+          if (lin && rad) gTag = `（含 ${lin} 线性 + ${rad} 径向渐变）`;
+          else if (rad) gTag = `（含 ${rad} 径向渐变）`;
+          else if (lin) gTag = `（含 ${lin} 线性渐变）`;
+          else gTag = `（含 ${precMeta.gradients} 渐变）`;
+        }
+        parts.push(`精绘 · ${precMeta.colors} 色${gTag}`);
       }
       parts.push(`${ms.toFixed(0)} ms`);
       if (svgoMs > 0) parts.push(`SVGO ${svgoMs.toFixed(0)} ms`);
@@ -1844,7 +1762,7 @@ const EMPTY_STAGE_ARGS = {
   matte: {
     dropId: 'emptyDrop4',
     title: '点击选择，或拖拽图片到此处去除背景',
-    sub: 'PNG · JPG · WebP · GIF · BMP · 本地纯色背景抠图，适合白底 Logo 与印章',
+    sub: 'PNG · JPG · WebP · GIF · BMP · 支持纯色快速去底与 R2 本地 AI 复杂背景抠图',
     pickId: 'pick4Btn',
     pickLabel: '选择图片',
     extraActions: `<button class="btn ghost sm" id="demo4" type="button">载入示例图</button>`
@@ -1852,7 +1770,7 @@ const EMPTY_STAGE_ARGS = {
   icon: {
     dropId: 'emptyDrop5',
     title: '点击选择，或拖拽图片 / SVG 到此处制作 1:1 图标',
-    sub: '支持 PNG · JPG · WebP · SVG · 可选去白底或保留底色，严格 1:1 输出 SVG、PNG 与 Windows ICO',
+    sub: '支持 PNG · JPG · WebP · SVG（可一次多选批量处理）· 严格 1:1 输出 SVG、PNG、ICO、ICNS 与全套 ZIP',
     pickId: 'pick5Btn',
     pickLabel: '选择图片 / SVG',
     extraActions: `<button class="btn ghost sm hidden" id="fromR2v5" type="button">导入「位图→矢量」结果</button><button class="btn ghost sm" id="demo5" type="button">载入示例图标</button>`
@@ -2104,12 +2022,9 @@ function applyTemplate(tpl) {
   }
 
   S1.lastKey = '';
-  updateAdvSummary();
   /* 参数已变：若已载入图片则自动重算 —— 否则用户会看到'结果还是上一个模板' */
   if (S1.imageData) setTimeout(() => { runVectorize(false); }, 0);
   $$('#templates .preset').forEach(b => b.classList.toggle('on', b.dataset.tpl === tpl.id));
-  const sum = $('#sumTpl');
-  if (sum) sum.textContent = tpl.name;
   const st = $('#tplStatus');
   if (st) {
     st.classList.remove('hidden');
@@ -2131,7 +2046,6 @@ function renderTemplates() {
     b.addEventListener('click', () => applyTemplate(tpl));
     host.appendChild(b);
   });
-  syncFoldHeights();
 }
 
 /* ============================ 智能推荐 ============================
@@ -2260,11 +2174,10 @@ $('#advToggle').addEventListener('click', () => {
   const t = $('#advToggle');
   t.classList.toggle('open');
   $('#advBox').classList.toggle('open');
-  syncFoldHeights();
 });
 
 $('#run1').addEventListener('click', () => runVectorize(!!S1.svg));
-$('#svgoOn').addEventListener('change', () => { S1.lastKey = ''; updateAdvSummary(); });
+$('#svgoOn').addEventListener('change', () => { S1.lastKey = ''; });
 
 $('#viewSeg').addEventListener('click', e => {
   const b = e.target.closest('button[data-view]');
@@ -2611,7 +2524,12 @@ async function runRasterize() {
           blob = new Blob([res.png], { type: 'image/png' });
         } else {
           const pngUrl = URL.createObjectURL(new Blob([res.png], { type: 'image/png' }));
-          const img = await loadImage(pngUrl);
+          let img;
+          try {
+            img = await loadImage(pngUrl);
+          } finally {
+            URL.revokeObjectURL(pngUrl);
+          }
           const c = document.createElement('canvas');
           c.width = ssW; c.height = ssH;
           const ctx = c.getContext('2d');
@@ -2624,7 +2542,6 @@ async function runRasterize() {
           }
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(img, 0, 0, ssW, ssH);
-          URL.revokeObjectURL(pngUrl);
           prog.stage(82, '缩放合成');
           canvas = downsample(c, w, h);
         }
@@ -2935,7 +2852,8 @@ function collectMatteOpts() {
     erode: +$('#mErode').value,
     feather: +$('#mFeather').value,
     despill: +$('#mDespill').value / 100,
-    despeckle: +$('#mDespeckle').value
+    despeckle: +$('#mDespeckle').value,
+    keepInner: $('#mKeepInner') ? !!$('#mKeepInner').checked : true
   };
 }
 
@@ -3066,6 +2984,10 @@ async function processMatte() {
       PROG[4].stage(40, '生成蒙版');
       await yieldFrame();
       const res = removeSolidBackground(S4.imageData, opts);
+      if (opts.keepInner) {
+        const band = Math.max(3, (opts.erode ?? 1) + (opts.feather ?? 0) + 2);
+        protectInteriorFromMatte(S4.imageData.data, res.imageData.data, S4.w, S4.h, band);
+      }
       imageData = res.imageData;
       hintLabel = '背景 ' + rgbToHex(res.key).toUpperCase();
     }
@@ -3203,6 +3125,7 @@ $('#matteKeyMode').addEventListener('click', e => {
 
 $('#mReset').addEventListener('click', () => {
   const defs = { mTol: 28, mSoft: 16, mErode: 1, mFeather: 0, mDespill: 70, mDespeckle: 12 };
+  if ($('#mKeepInner')) $('#mKeepInner').checked = true;
   Object.entries(defs).forEach(([id, v]) => {
     $('#' + id).value = v;
     $('#' + id).dispatchEvent(new Event('input'));
@@ -3349,11 +3272,15 @@ async function rasterizeSvgForIcon(svgText, workWidth) {
   try {
     const { png, width, height } = await renderWithResvg(svgText, w, 'transparent');
     const bmp = await createImageBitmap(new Blob([png], { type: 'image/png' }));
-    const c = document.createElement('canvas');
-    c.width = width; c.height = height;
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(bmp, 0, 0, width, height);
-    return { imageData: ctx.getImageData(0, 0, width, height), w: width, h: height };
+    try {
+      const c = document.createElement('canvas');
+      c.width = width; c.height = height;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0, width, height);
+      return { imageData: ctx.getImageData(0, 0, width, height), w: width, h: height };
+    } finally {
+      bmp.close && bmp.close();
+    }
   } catch (e) {
     console.warn('resvg 渲染图标失败，回退浏览器原生渲染', e);
     const meta = parseSvgMeta(svgText);
@@ -4187,7 +4114,6 @@ renderPresets();
 renderParams();
 renderTemplates();
 updateInspectControls();
-updateOutputSummaries();
 
 /* 告知看门狗：模块脚本已成功执行 */
 window.__vkBooted = true;

@@ -4,6 +4,23 @@
 > （例：第 10 版 = `v1.0`，第 20 版 = `v2.0`，第 43 版 = `v4.3`）；**不出现三段式版本号**。
 > 2026-10-08 已按此规则对全部历史条目统一重编号。
 
+## [10.0] - 2026-12-14
+
+### 全项目深度审查、内存泄漏修复与里程碑正式发行
+
+完成 [`PLAN_V99_V100.md`](./PLAN_V99_V100.md) 第二阶段全仓库静态/运行时/安全/UX 审查与收口，发布 `v10.0` 正式里程碑版本：
+
+- **WASM / GPU 资源释放与内存泄漏修复**：
+  - [`app.js`](../app.js)：`renderWithResvg` 补齐 `finally` 中 `rendered.free()` 与 `inst.free()`，彻底消除 Tab 2 渲染与 Tab 5 SVG/批量导出时的 resvg WASM 堆泄漏；`renderRgba`、`rasterizeSvgForIcon` 补齐 `bmp.close()`；Tab 2 临时 `pngUrl` 移入 `finally` 防异常泄漏。
+  - [`ai-matte.js`](../ai-matte.js)：补齐 12 MB 输入张量 `inputTensor.dispose()` 与 `finally` 全张量释放，新增零尺寸输入守卫。
+- **死代码清理、安全与体验细节收口**：
+  - 清理 `v8` 遗留无用折叠卡片代码（`wireFold / FOLD_GROUPS / FOLD_ROOTS / syncFoldHeights` 及已废弃 `#sumAdv / #sumOpt / #sumTpl` 查询）；`busy()` 按钮文案补齐 `escapeHtml`；
+  - `precision-engine.js` 补齐输入尺寸守卫；Tab 1 调色板改色兼容渐变 `stop-color`，并在状态条细分展示「线性 / 径向渐变」计数；同步刷新 `index.html`、`EMPTY_STAGE_ARGS` 与 `README.md` 文案至 `v10.0`。
+- **Tab 3 纯色去底严重色差缺陷修复与内部保护（[`matte.js`](../matte.js)）**：
+  - 修复 `colorDist` 误将权重平方（导致蓝色通道权重被压低 29 倍、亮黄星星等暖色被误抠空）的问题，改为各向同性 RGB 通道均方根距离；
+  - 将四边连通内部同色保护 `protectInteriorFromMatte` 下沉至 `matte.js` 并默认接入 Tab 3（`#mKeepInner`），彻底保护白衣、眼白与主体内部亮色。
+- **永久回归守门升级（[`scripts/check-presets.cjs`](../scripts/check-presets.cjs)）**：新增 HTML 重复 ID 零容忍、resvg WASM 释放、SVGO v4 无废弃参数告警、Tab 4 默认无损压缩、`detail` 抗锯齿预设与最优描边宽 `0.20` 守护断言。
+
 ## [9.9] - 2026-12-14
 
 ### `<radialGradient>` 径向渐变引擎 + 全软件 5 大工作台默认参数数据驱动寻优（方向 C）

@@ -9,7 +9,8 @@
  *  5. 零依赖标准 Windows .ico（PNG-in-ICO 多帧）二进制封装
  * ============================================================ */
 
-import { removeSolidBackground } from './matte.js';
+import { removeSolidBackground, protectInteriorFromMatte } from './matte.js';
+export { protectInteriorFromMatte };
 
 export const ICO_SIZES = [16, 32, 48, 64, 128, 256];
 export const ICNS_SIZES = [16, 32, 48, 64, 128, 256, 512, 1024];
@@ -645,74 +646,6 @@ function downscaleProgressive(srcCanvas, targetW, targetH) {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(cur, 0, 0, tw, th);
   return out;
-}
-
-/**
- * 保护图标内部封闭白色区域（如白星、白字、眼白、宇航服）：
- * 仅保留与画布四边连通的外部透明区域及其外围抗锯齿过渡带，内部被主体完全包围的像素恢复原图不透明。
- * @param {Uint8ClampedArray} srcRgba 原始 RGBA
- * @param {Uint8ClampedArray} matteRgba 去背景后的 RGBA（原地写回受保护像素）
- * @param {number} w
- * @param {number} h
- * @param {number} edgeBand 外围抗锯齿保留带宽（像素）
- */
-export function protectInteriorFromMatte(srcRgba, matteRgba, w, h, edgeBand = 4) {
-  const n = w * h;
-  const ext = new Uint8Array(n);
-  const queue = new Int32Array(n);
-  let head = 0, tail = 0;
-
-  const trySeed = (p) => {
-    if (ext[p]) return;
-    if (matteRgba[p * 4 + 3] <= 200) {
-      ext[p] = 1;
-      queue[tail++] = p;
-    }
-  };
-  for (let x = 0; x < w; x++) { trySeed(x); trySeed((h - 1) * w + x); }
-  for (let y = 1; y < h - 1; y++) { trySeed(y * w); trySeed(y * w + (w - 1)); }
-
-  // 第一阶段：沿外部已扣空区域做 4 连通 BFS
-  while (head < tail) {
-    const p = queue[head++];
-    const x = p % w, y = (p - x) / w;
-    if (x > 0 && !ext[p - 1] && matteRgba[(p - 1) * 4 + 3] <= 128) { ext[p - 1] = 1; queue[tail++] = p - 1; }
-    if (x + 1 < w && !ext[p + 1] && matteRgba[(p + 1) * 4 + 3] <= 128) { ext[p + 1] = 1; queue[tail++] = p + 1; }
-    if (y > 0 && !ext[p - w] && matteRgba[(p - w) * 4 + 3] <= 128) { ext[p - w] = 1; queue[tail++] = p - w; }
-    if (y + 1 < h && !ext[p + w] && matteRgba[(p + w) * 4 + 3] <= 128) { ext[p + w] = 1; queue[tail++] = p + w; }
-  }
-
-  // 第二阶段：从外部透明区向外扩张 edgeBand 像素，完整保留外轮廓抗锯齿半透明与去色溢出带
-  const dist = new Uint8Array(n);
-  head = 0;
-  while (head < tail) {
-    const p = queue[head++];
-    const d = dist[p];
-    if (d >= edgeBand) continue;
-    const x = p % w, y = (p - x) / w;
-    const nd = d + 1;
-    const relax = (q) => {
-      if (ext[q]) return;
-      ext[q] = 1;
-      dist[q] = nd;
-      queue[tail++] = q;
-    };
-    if (x > 0) relax(p - 1);
-    if (x + 1 < w) relax(p + 1);
-    if (y > 0) relax(p - w);
-    if (y + 1 < h) relax(p + w);
-  }
-
-  // 未与外部连通的内部区域：恢复原始不透明 RGB/Alpha（不误抠白星/眼白/图标白字）
-  for (let p = 0; p < n; p++) {
-    if (ext[p]) continue;
-    const i = p * 4;
-    matteRgba[i] = srcRgba[i];
-    matteRgba[i + 1] = srcRgba[i + 1];
-    matteRgba[i + 2] = srcRgba[i + 2];
-    matteRgba[i + 3] = srcRgba[i + 3];
-  }
-  return matteRgba;
 }
 
 /**

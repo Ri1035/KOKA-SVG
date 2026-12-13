@@ -29,7 +29,7 @@ npm install
 npm run dev
 ```
 
-然后打开 http://127.0.0.1:5188 即可使用。适用场景：把位图 logo / 线稿描摹成可印刷矢量，或把 SVG 优化压缩后导入 CorelDRAW X4 等老版本软件的桌面生产流程。
+然后打开 http://127.0.0.1:5188 即可使用。核心场景：制作软件图标、把位图 Logo/文字与卡通插画转为干净标准 SVG，并支持矢量转高清位图、纯色去背景与 SVGO 深度压缩。
 
 ## 🌐 在线体验
 
@@ -62,8 +62,10 @@ npm run dev
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/HANDOVER_NEXT_MODEL.md](./docs/HANDOVER_NEXT_MODEL.md) | ★ **模型接棒交接简报**：当前基线 `v9.1`、用户边界与操作纪律（**新对话/换模型先读**） |
 | [docs/DESIGN.md](./docs/DESIGN.md) | 界面视觉规范（Claymorphism 粘土型态，UI 唯一事实来源） |
-| [docs/PLAN_ROADMAP_V9.md](./docs/PLAN_ROADMAP_V9.md) | ★ **v9 演进总纲**：UI 精简 + 自研亚像素/L1 引擎重构路线图 |
+| [docs/PLAN_ROADMAP_V9.md](./docs/PLAN_ROADMAP_V9.md) | ★ **v9 演进总纲**：一屏工作台 + 软件「图标生成（`v9.2`）」+ 自研亚像素/L1 引擎重构路线 |
+| [docs/PLAN_ICON_STUDIO.md](./docs/PLAN_ICON_STUDIO.md) | ★ **`v9.2` 专项详设**：「图标生成」页签规格（去白底/不去白底、1:1 构图、PNG/ICO 导出） |
 | [docs/PLAN_REVIEW_2026-10-13.md](./docs/PLAN_REVIEW_2026-10-13.md) | 历史计划审查报告：指标体系、负面清单纪律 |
 | [docs/NEGATIVE_RESULTS.md](./docs/NEGATIVE_RESULTS.md) | ★ **负面结果清单**：已证伪/不要重复的路径与重测条件 |
 | [docs/PLAN_HANDOVER_2026-11-07.md](./docs/PLAN_HANDOVER_2026-11-07.md) | 交接实验落地计划：几何后处理证伪结论、阶段与进度 |
@@ -78,6 +80,7 @@ npm run dev
 
 | 日期 | 修改内容 |
 | --- | --- |
+| 2026-12-13 | `v9.0`–`v9.1` UI 收口（单上传区、顶栏单行导航、`100dvh` 一屏免滚动）+ 规划「图标生成（`v9.2`）」与 [`HANDOVER_NEXT_MODEL.md`](./docs/HANDOVER_NEXT_MODEL.md) |
 | 2026-12-13 | v8.9：UI 精简重构（移除 CorelDRAW X4 / EPS / DXF，唯一全局导航，新增拉链叠加/线框节点/800% 缩放检视）+ `PLAN_ROADMAP_V9.md` |
 | 2026-11-07 | v8.4：质量回归诊断与改进计划（碎块/白边/丢失/色块未合并的根因 + Phase 1–3） |
 | 2026-11-07 | v8.3：VM 机制对照 + 四页全链路 Bug 审查；修复空 SVG 被当作有效文件 |

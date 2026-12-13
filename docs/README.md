@@ -18,7 +18,9 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| [PLAN_ROADMAP_V9.md](./PLAN_ROADMAP_V9.md) | ★ **v9 演进总纲**：UI 精简（移除 CDR/EPS/DXF）+ 自研亚像素/L1 引擎重构路线图 | **当前主线** |
+| [HANDOVER_NEXT_MODEL.md](./HANDOVER_NEXT_MODEL.md) | ★ **模型接棒交接简报**：当前基线 `v9.1`、用户边界、验证纪律与文件索引（**切模型先读**） | **交接入口** |
+| [PLAN_ROADMAP_V9.md](./PLAN_ROADMAP_V9.md) | ★ **v9 演进总纲**：一屏 UI 收口 + 软件「图标生成（`v9.2`）」+ 自研亚像素/L1 引擎路线（`v9.3–v9.5`） | **当前主线** |
+| [PLAN_ICON_STUDIO.md](./PLAN_ICON_STUDIO.md) | ★ **`v9.2` 专项详设**：「图标生成」工作台（去白底/不去白底、1:1 规范裁切、PNG / ICO 导出） | **待开发** |
 | [PLAN_REVIEW_2026-10-13.md](./PLAN_REVIEW_2026-10-13.md) | ★ **计划审查报告**：9 处站不住脚的前提、指标体系（观感指标一等公民）、**计划状态总表**、下一步清单、8 条纪律 | 历史基线（v8.8） |
 | [NEGATIVE_RESULTS.md](./NEGATIVE_RESULTS.md) | ★ **负面结果清单**：几何平滑、亚像素、`simplify`、降噪换平滑等已证伪路径与重测条件 | 持续维护 |
 | [PLAN_HANDOVER_2026-11-07.md](./PLAN_HANDOVER_2026-11-07.md) | **交接实验落地计划**：几何后处理证伪结论、阶段 1–3、验收标准与进度 | 阶段 1/2 完成，阶段 3 关闭 |

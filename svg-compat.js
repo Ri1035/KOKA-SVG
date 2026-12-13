@@ -401,3 +401,61 @@ export function restoreProtectedColors(svgText, elements, tol = 40) {
   }
   return fixed ? new XMLSerializer().serializeToString(doc.documentElement) : svgText;
 }
+
+/** SVG 圆弧转三次贝塞尔段序列（每段 ≤ 90°），返回 [c1x,c1y,c2x,c2y,x,y][] */
+export function arcToCubics(x1, y1, rx, ry, phiDeg, laf, sf, x2, y2) {
+  if (!rx || !ry) return [[x1, y1, x2, y2, x2, y2]];
+  rx = Math.abs(rx); ry = Math.abs(ry);
+  const phi = phiDeg * Math.PI / 180;
+  const cosP = Math.cos(phi), sinP = Math.sin(phi);
+
+  const dx2 = (x1 - x2) / 2, dy2 = (y1 - y2) / 2;
+  const x1p = cosP * dx2 + sinP * dy2;
+  const y1p = -sinP * dx2 + cosP * dy2;
+
+  const lambda = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry);
+  if (lambda > 1) { const s = Math.sqrt(lambda); rx *= s; ry *= s; }
+
+  const sign = (laf !== sf) ? 1 : -1;
+  const num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+  const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+  const co = sign * Math.sqrt(Math.max(0, num / (den || 1e-12)));
+  const cxp = co * rx * y1p / ry;
+  const cyp = -co * ry * x1p / rx;
+  const cx = cosP * cxp - sinP * cyp + (x1 + x2) / 2;
+  const cy = sinP * cxp + cosP * cyp + (y1 + y2) / 2;
+
+  const ang = (ux, uy, vx, vy) => {
+    const dot = ux * vx + uy * vy;
+    const len = Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1e-12;
+    let a = Math.acos(Math.min(1, Math.max(-1, dot / len)));
+    if (ux * vy - uy * vx < 0) a = -a;
+    return a;
+  };
+
+  const theta1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let dTheta = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+  if (!sf && dTheta > 0) dTheta -= 2 * Math.PI;
+  if (sf && dTheta < 0) dTheta += 2 * Math.PI;
+
+  const segments = Math.ceil(Math.abs(dTheta) / (Math.PI / 2)) || 1;
+  const delta = dTheta / segments;
+  const t = 4 / 3 * Math.tan(delta / 4);
+
+  const out = [];
+  let th = theta1;
+  for (let i = 0; i < segments; i++) {
+    const th2 = th + delta;
+    const e1x = rx * Math.cos(th), e1y = ry * Math.sin(th);
+    const e2x = rx * Math.cos(th2), e2y = ry * Math.sin(th2);
+    const d1x = -rx * Math.sin(th), d1y = ry * Math.cos(th);
+    const d2x = -rx * Math.sin(th2), d2y = ry * Math.cos(th2);
+    const w = (ex, ey) => [cosP * ex - sinP * ey + cx, sinP * ex + cosP * ey + cy];
+    const [c1x, c1y] = w(e1x + t * d1x, e1y + t * d1y);
+    const [c2x, c2y] = w(e2x - t * d2x, e2y - t * d2y);
+    const [ex, ey] = w(e2x, e2y);
+    out.push([c1x, c1y, c2x, c2y, ex, ey]);
+    th = th2;
+  }
+  return out;
+}

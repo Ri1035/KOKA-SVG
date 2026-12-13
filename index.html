@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#EFEAF8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#171327" media="(prefers-color-scheme: dark)">
-<title>KOKA-VectorKit · 纯前端矢量转换器</title>
-<meta property="og:title" content="KOKA-VectorKit · 纯前端矢量转换器">
-<meta property="og:description" content="浏览器本地完成位图转 SVG、SVG 转位图、SVG 优化压缩与纯色背景去除，文件不上传任何服务器。">
+<title>KOKA-VectorKit · 纯前端矢量转换工作台</title>
+<meta property="og:title" content="KOKA-VectorKit · 纯前端矢量转换工作台">
+<meta property="og:description" content="浏览器本地完成位图转 SVG、矢量转位图、SVG 优化压缩与纯色背景去除，文件不上传任何服务器。">
 <meta name="author" content="KOKA (Ri1035)">
-<meta name="description" content="浏览器本地完成位图转 SVG、SVG 转位图、SVG 优化压缩与纯色背景去除，文件不上传任何服务器。">
+<meta name="description" content="浏览器本地完成位图转 SVG、矢量转位图、SVG 优化压缩与纯色背景去除，文件不上传任何服务器。">
 
 <link rel="icon" href="./public/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="./public/icon-light-32.png" sizes="32x32" type="image/png">
@@ -72,7 +72,6 @@
 
 @media (prefers-color-scheme: dark){
   :root{
-    /* 暖调深紫，刻意避开纯黑以保留粘土质感 */
     --bg:#171327;
     --bg-deep:#120F1F;
     --surface:#221C36;
@@ -134,29 +133,28 @@ body{
 img{max-width:100%}
 button{font:inherit;color:inherit}
 
-.shell{max-width:1380px;margin:0 auto;padding:22px 24px 44px}
+.shell{max-width:1440px;margin:0 auto;padding:20px 24px 44px}
 @media (max-width:767px){
   .shell{padding:14px 14px calc(96px + env(safe-area-inset-bottom))}
   :root{--r-xl:20px;--r-2xl:24px;--r-lg:15px}
 }
 
 /* ---------- 顶栏 ---------- */
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 0 20px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:4px 0 16px}
 .brand{display:flex;align-items:center;gap:13px;min-width:0}
 .brand .mark{
-  width:52px;height:52px;border-radius:var(--r-lg);flex:none;
+  width:50px;height:50px;border-radius:var(--r-lg);flex:none;
   background:var(--surface);box-shadow:var(--clay-2);
   display:grid;place-items:center;
 }
-.brand .mark img{width:34px;height:auto;display:block}
-/* 图标为「白底 + 黑线条」，深色模式下反转以融入深色卡片 */
+.brand .mark img{width:32px;height:auto;display:block}
 @media (prefers-color-scheme: dark){
   .brand .mark img,.dev-avatar{filter:invert(1)}
 }
 .brand h1{margin:0;font-size:17px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
-.brand h1 .ver{font-size:11px;font-weight:500;color:var(--text-3);letter-spacing:0;margin-left:7px;vertical-align:2px}
+.brand h1 .ver{font-size:11px;font-weight:600;color:var(--c-violet-d);letter-spacing:0;margin-left:7px;vertical-align:1px}
 .brand p{margin:1px 0 0;font-size:12.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:520px){ .brand p{display:none} .brand .mark{width:44px;height:44px} .brand .mark img{width:28px} }
+@media (max-width:560px){ .brand p{display:none} .brand .mark{width:44px;height:44px} .brand .mark img{width:28px} }
 
 .chip{
   display:inline-flex;align-items:center;gap:7px;flex:none;
@@ -180,39 +178,33 @@ button{font:inherit;color:inherit}
 }
 @media (max-width:520px){ .chip{padding:7px 12px;font-size:11.5px} }
 
-/* ---------- 标签栏 ---------- */
+/* ---------- 全局标签栏（唯一实例） ---------- */
+.nav-row{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:18px;flex-wrap:wrap}
 .tabs{
-  display:flex;gap:6px;padding:7px;margin-bottom:20px;width:fit-content;
+  display:flex;gap:6px;padding:7px;width:fit-content;
   background:var(--surface-2);border-radius:var(--r-pill);box-shadow:var(--clay-pressed);
 }
 .tab{
   border:0;background:transparent;cursor:pointer;
   font-size:13.5px;font-weight:600;color:var(--text-2);
-  padding:10px 20px;border-radius:var(--r-pill);
+  padding:9px 20px;border-radius:var(--r-pill);
   display:flex;align-items:center;gap:8px;white-space:nowrap;
   transition:box-shadow var(--ease),color var(--ease),background var(--ease);
 }
 .tab:hover{color:var(--text)}
-.tab.active{background:linear-gradient(180deg,#FFFFFF,var(--surface));color:var(--text);box-shadow:var(--clay-1)}
-@media (prefers-color-scheme: dark){ .tab.active{background:var(--surface-3)} }
+.tab.active{background:linear-gradient(180deg,#FFFFFF,var(--surface));color:#5A3FC0;box-shadow:var(--clay-1)}
+@media (prefers-color-scheme: dark){ .tab.active{background:var(--surface-3);color:var(--c-violet)} }
 .tab svg{flex:none;opacity:.9}
-/* 标签栏位于结果区上方时，与下方按钮的间距由列布局统一控制 */
-.col > .tabs{margin-bottom:0}
-/* 「设置」大卡片：顶部切换 + 内容面板 */
-.set-tabs{display:flex;gap:4px;background:var(--surface-2);border-radius:12px;padding:4px;margin-bottom:14px}
-.set-tab{flex:1;padding:8px 2px;font-size:12px;font-weight:600;color:var(--text-2);background:transparent;border:0;border-radius:9px;cursor:pointer;transition:all .15s;white-space:nowrap}
-.set-tab:hover{color:var(--text)}
-.set-tab.on{background:var(--surface);color:var(--c-violet-d);box-shadow:var(--clay-pressed)}
-.set-pane{display:none}
-.set-pane.on{display:block;animation:paneIn .18s ease}
-@keyframes paneIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.tab:focus-visible{outline:2px solid var(--c-violet);outline-offset:2px}
 
 @media (max-width:767px){
+  .nav-row{margin-bottom:0}
   .tabs{
     position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));
     z-index:50;width:auto;margin:0;padding:7px;border-radius:var(--r-xl);
     box-shadow:var(--clay-3);background:var(--surface);
-  }  .tab{flex:1;flex-direction:column;gap:4px;padding:9px 4px;font-size:11px;min-height:var(--tap);justify-content:center;border-radius:var(--r-md)}
+  }
+  .tab{flex:1;flex-direction:column;gap:4px;padding:9px 4px;font-size:11px;min-height:var(--tap);justify-content:center;border-radius:var(--r-md)}
   .tab.active{background:linear-gradient(180deg,#F3EFFF,var(--surface));color:#6D4BD8;box-shadow:var(--clay-1)}
   .tab svg{width:20px;height:20px}
 }
@@ -220,8 +212,26 @@ button{font:inherit;color:inherit}
   .tab.active{background:var(--surface-3);color:var(--c-violet)}
 }
 
+/* ---------- 非阻塞内联通知条 ---------- */
+.notice{
+  display:flex;align-items:center;gap:12px;
+  padding:11px 16px;margin-bottom:16px;
+  border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--clay-2);
+  border-left:4px solid var(--c-peach);
+  font-size:13px;font-weight:600;color:var(--text);
+}
+.notice.err{border-left-color:var(--c-red)}
+.notice.info{border-left-color:var(--c-sky)}
+.notice-msg{flex:1;min-width:0}
+.notice-close{
+  border:0;background:var(--surface-2);color:var(--text-2);cursor:pointer;
+  width:28px;height:28px;border-radius:var(--r-sm);display:grid;place-items:center;
+  box-shadow:var(--clay-1);font-size:16px;line-height:1;
+}
+.notice-close:hover{color:var(--text)}
+
 /* ---------- 面板栅格 ---------- */
-.panel{display:none;grid-template-columns:400px minmax(0,1fr);gap:20px;align-items:start}
+.panel{display:none;grid-template-columns:392px minmax(0,1fr);gap:20px;align-items:start}
 .panel.active{display:grid}
 @media (max-width:1080px){ .panel.active{grid-template-columns:1fr} }
 .col{display:flex;flex-direction:column;gap:16px;min-width:0}
@@ -229,21 +239,21 @@ button{font:inherit;color:inherit}
 /* ---------- 卡片 ---------- */
 .card{background:var(--surface);border-radius:var(--r-xl);box-shadow:var(--clay-2);padding:18px}
 .card > h3{
-  margin:0 0 14px;font-size:11.5px;font-weight:700;color:var(--text-3);
+  margin:0 0 13px;font-size:11.5px;font-weight:700;color:var(--text-3);
   letter-spacing:.08em;text-transform:uppercase;
 }
+.card-head-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.card-head-row h3{margin:0;font-size:11.5px;font-weight:700;color:var(--text-3);letter-spacing:.08em;text-transform:uppercase}
 
 /* ---------- 可折叠卡片 ---------- */
 .card-head{
   display:flex;align-items:center;gap:10px;width:100%;
   background:none;border:0;cursor:pointer;padding:0;text-align:left;
-  font:inherit;color:inherit;
-  border-radius:var(--r-sm);
+  font:inherit;color:inherit;border-radius:var(--r-sm);
 }
 .card-head h3{
   margin:0;flex:none;font-size:11.5px;font-weight:700;color:var(--text-3);
-  letter-spacing:.08em;text-transform:uppercase;
-  transition:color var(--ease);
+  letter-spacing:.08em;text-transform:uppercase;transition:color var(--ease);
 }
 .card-head:hover h3{color:var(--text-2)}
 .card-sum{
@@ -261,19 +271,30 @@ button{font:inherit;color:inherit}
   max-height:0;overflow:hidden;opacity:0;
   transition:max-height .28s ease,opacity .2s ease,margin-top .28s ease;
 }
-.collapsible.open .card-body{max-height:1800px;opacity:1;margin-top:14px}
+.collapsible.open .card-body{max-height:2400px;opacity:1;margin-top:14px}
+
+/* 高级子面板切换 */
+.set-tabs{display:flex;gap:4px;background:var(--surface-2);border-radius:12px;padding:4px;margin-bottom:14px;box-shadow:var(--clay-pressed)}
+.set-tab{flex:1;padding:8px 4px;font-size:12px;font-weight:600;color:var(--text-2);background:transparent;border:0;border-radius:9px;cursor:pointer;transition:all .15s;white-space:nowrap}
+.set-tab:hover{color:var(--text)}
+.set-tab.on{background:var(--surface);color:var(--c-violet-d);box-shadow:var(--clay-1)}
+@media (prefers-color-scheme: dark){ .set-tab.on{background:var(--surface-3);color:var(--c-violet)} }
+.set-pane{display:none}
+.set-pane.on{display:block;animation:paneIn .18s ease}
+@keyframes paneIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 
 /* ---------- 上传区 ---------- */
 .drop{
-  position:relative;display:block;width:100%;text-align:center;cursor:pointer;
+  position:relative;display:block;width:100%;text-align:center;cursor:pointer;border:0;
   background:var(--surface-2);border-radius:var(--r-lg);box-shadow:var(--clay-pressed);
-  padding:28px 18px;
+  padding:22px 16px;
   transition:box-shadow var(--ease),transform var(--ease),background var(--ease);
 }
 .drop:hover{background:var(--surface);box-shadow:var(--clay-1);transform:translateY(-1px)}
 .drop.over{background:linear-gradient(180deg,#F3EFFF,var(--surface));box-shadow:var(--clay-1),0 0 0 3px rgba(167,139,250,.45)}
+.drop:focus-visible{outline:2px solid var(--c-violet);outline-offset:3px}
 .drop .ico{
-  width:58px;height:58px;margin:0 auto 12px;border-radius:var(--r-lg);
+  width:50px;height:50px;margin:0 auto 10px;border-radius:var(--r-lg);
   display:grid;place-items:center;color:#5A3FC0;
   background:linear-gradient(180deg,#EFE8FF,#DCCFFB);box-shadow:var(--clay-violet);
   transition:transform var(--ease);
@@ -283,11 +304,13 @@ button{font:inherit;color:inherit}
   .drop .ico{color:#fff;background:linear-gradient(180deg,#4A3A7A,#382C60)}
 }
 .drop .t1{font-size:13.5px;font-weight:600}
-.drop .t2{font-size:12px;color:var(--text-3);margin-top:4px}
-@media (max-width:767px){ .drop{padding:22px 14px} .drop .ico{width:50px;height:50px} }
+.drop .t2{font-size:12px;color:var(--text-3);margin-top:3px}
+
+.demo-row{display:flex;align-items:center;gap:8px;margin-top:11px;flex-wrap:wrap}
+.demo-row .hint{margin-right:auto}
 
 .filetag{
-  display:flex;align-items:center;gap:11px;padding:12px 14px;margin-top:12px;
+  display:flex;align-items:center;gap:11px;padding:10px 13px;margin-top:11px;
   background:var(--surface-2);border-radius:var(--r-md);box-shadow:var(--clay-pressed);
   font-size:12.5px;font-weight:600;
 }
@@ -305,12 +328,12 @@ button{font:inherit;color:inherit}
 /* ---------- 分段控件 ---------- */
 .seg{
   display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;
-  background:var(--surface-2);padding:6px;border-radius:var(--r-lg);box-shadow:var(--clay-pressed);
+  background:var(--surface-2);padding:5px;border-radius:var(--r-lg);box-shadow:var(--clay-pressed);
 }
 .seg button{
   border:0;background:transparent;cursor:pointer;
   font-size:12.5px;font-weight:600;color:var(--text-2);
-  padding:10px 6px;border-radius:var(--r-md);
+  padding:9px 6px;border-radius:var(--r-md);
   transition:box-shadow var(--ease),color var(--ease),background var(--ease);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
@@ -318,48 +341,54 @@ button{font:inherit;color:inherit}
 .seg button.on{background:linear-gradient(180deg,#FFFFFF,var(--surface));color:#5A3FC0;box-shadow:var(--clay-1)}
 @media (prefers-color-scheme: dark){ .seg button.on{background:var(--surface-3);color:var(--c-violet)} }
 .seg button:disabled{opacity:.45;cursor:not-allowed}
-/* 引擎选择器：三个引擎一行放不下会被截断 → 改为两列网格，第三个独占一行 */
 .seg-eng{grid-auto-flow:row;grid-template-columns:1fr 1fr;gap:8px}
 .seg-eng button{white-space:normal;line-height:1.35;padding:9px 8px}
 .seg-eng button:nth-child(3){grid-column:1/-1}
-@media (max-width:767px){
-  .seg button{min-height:40px;font-size:11.5px;padding:10px 5px;letter-spacing:-.01em}
-  .presets{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px}
-  .preset{padding:10px 11px}
-  .preset .p1{font-size:12px}
-  .preset .p2{font-size:11px}
-  input[type=range]{width:112px}
-  select{min-width:96px;padding:9px 30px 9px 12px;background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%}
-  .row{gap:9px}
-  .row > label{font-size:12px}
-}
 
-/* ---------- 预设 ---------- */
-.presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:10px}
+/* ---------- 预设网格 ---------- */
+.presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .preset{
   text-align:left;cursor:pointer;font:inherit;
   background:var(--surface);border:0;border-radius:var(--r-md);
-  padding:11px 13px;box-shadow:var(--clay-1);
+  padding:10px 12px;box-shadow:var(--clay-1);
   transition:box-shadow var(--ease),transform var(--ease),background var(--ease);
+  min-height:56px;display:flex;flex-direction:column;justify-content:center;
 }
 .preset:hover{transform:translateY(-2px);box-shadow:var(--clay-2)}
 .preset:active{transform:translateY(1px);box-shadow:var(--clay-pressed)}
+.preset:focus-visible{outline:2px solid var(--c-violet);outline-offset:2px}
 .preset.on{background:linear-gradient(180deg,#F1EAFF,#E4D9FE);box-shadow:var(--clay-1),0 0 0 2px rgba(139,111,240,.55)}
 @media (prefers-color-scheme: dark){ .preset.on{background:linear-gradient(180deg,#3A2F5E,#2E2550)} }
-.preset .p1{font-size:12.5px;font-weight:700;display:block;line-height:1.4}
-.preset .p2{font-size:11.5px;color:var(--text-3);display:block;margin-top:2px;line-height:1.4;
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-/* 卡片等高：标题 + 最多两行描述 */
-.presets .preset{min-height:58px;display:flex;flex-direction:column;justify-content:center}
-@media (max-width:767px){ .preset{min-height:var(--tap);display:flex;flex-direction:column;justify-content:center} }
+.preset .p1{font-size:12.5px;font-weight:700;display:block;line-height:1.35}
+.preset .p2{
+  font-size:11px;color:var(--text-3);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;margin-top:2px;line-height:1.35;
+}
+
+/* 智能推荐卡片 */
+.reco{
+  margin-bottom:12px;padding:12px 13px;border-radius:var(--r-md);
+  background:var(--surface-2);box-shadow:var(--clay-pressed);
+  border-left:3px solid var(--c-violet);
+}
+.reco-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12.5px;font-weight:700;color:var(--text)}
+.reco-meta{font-weight:500;color:var(--text-3);font-size:11.5px}
+.reco-desc{font-size:11.5px;color:var(--text-2);margin:4px 0 9px;line-height:1.45}
+
+/* 快捷开关区 */
+.quick-opts{
+  margin-top:14px;padding-top:13px;border-top:1px dashed var(--line);
+  display:flex;flex-direction:column;gap:10px;
+}
+.quick-opts .row{margin-bottom:0}
 
 /* ---------- 参数行 ---------- */
-.row{display:flex;align-items:center;gap:12px;margin-bottom:13px}
+.row{display:flex;align-items:center;gap:11px;margin-bottom:12px}
 .row:last-child{margin-bottom:0}
 .row > label{flex:1;min-width:0;font-size:12.5px;color:var(--text-2);line-height:1.4;font-weight:500}
-.row > output{flex:none;min-width:42px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;font-weight:700;color:var(--text)}
+.row > output{flex:none;min-width:38px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;font-weight:700;color:var(--text)}
 
-input[type=range]{-webkit-appearance:none;appearance:none;flex:none;width:138px;height:22px;background:transparent;cursor:pointer}
+input[type=range]{-webkit-appearance:none;appearance:none;flex:none;width:132px;height:22px;background:transparent;cursor:pointer}
 input[type=range]::-webkit-slider-runnable-track{
   height:10px;border-radius:var(--r-pill);background:var(--surface-3);
   box-shadow:inset 2px 2px 5px rgba(93,72,150,.22),inset -1px -1px 3px rgba(255,255,255,.5);
@@ -381,10 +410,10 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radiu
 select{
   font:inherit;font-size:12.5px;font-weight:600;color:var(--text);
   background-color:var(--surface-2);border:0;border-radius:var(--r-md);
-  padding:9px 32px 9px 13px;min-width:112px;
+  padding:8px 30px 8px 12px;min-width:112px;max-width:180px;
   box-shadow:var(--clay-pressed);appearance:none;cursor:pointer;
   background-image:linear-gradient(45deg,transparent 50%,var(--text-3) 50%),linear-gradient(135deg,var(--text-3) 50%,transparent 50%);
-  background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;
+  background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;
   background-size:5px 5px,5px 5px;background-repeat:no-repeat;
   transition:box-shadow var(--ease);
 }
@@ -393,9 +422,9 @@ input[type=color]{
   width:44px;height:34px;padding:3px;cursor:pointer;
   background:var(--surface-2);border:0;border-radius:var(--r-sm);box-shadow:var(--clay-pressed);
 }
-input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-color:var(--c-violet-d)}
+input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-color:var(--c-violet-d)}
 
-.adv{display:none;border-top:1px dashed var(--line);margin-top:15px;padding-top:15px}
+.adv{display:none;border-top:1px dashed var(--line);margin-top:14px;padding-top:14px}
 .adv.open{display:block}
 .toggle{display:flex;align-items:center;gap:7px;border:0;background:none;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text-2);padding:0}
 .toggle:hover{color:var(--text)}
@@ -410,17 +439,19 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
   background:linear-gradient(180deg,#BCA6FD,var(--c-violet-d));
   box-shadow:var(--clay-violet);
   transition:box-shadow var(--ease),transform var(--ease),opacity var(--ease);
-  min-height:48px;
+  min-height:46px;
 }
 .btn:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 18px 36px rgba(139,111,240,.55),inset 0 4px 8px rgba(255,255,255,.5),inset 0 -4px 8px rgba(70,50,120,.2)}
 .btn:active:not(:disabled){transform:translateY(1px);box-shadow:inset 3px 3px 8px rgba(70,50,120,.35),inset -2px -2px 6px rgba(255,255,255,.25)}
+.btn:focus-visible{outline:2px solid var(--c-violet);outline-offset:3px}
 .btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:var(--clay-1);filter:saturate(.5)}
 .btn.ghost{background:var(--surface);color:var(--text-2);box-shadow:var(--clay-1)}
 .btn.ghost:hover:not(:disabled){color:var(--text);transform:translateY(-2px);box-shadow:var(--clay-2)}
 .btn.ghost:active:not(:disabled){transform:translateY(1px);box-shadow:var(--clay-pressed)}
-.btn.sm{width:auto;padding:9px 16px;font-size:12.5px;min-height:38px;border-radius:var(--r-pill)}
+.btn.sm{width:auto;padding:8px 14px;font-size:12px;min-height:36px;border-radius:var(--r-pill)}
+.btn.xs{width:auto;padding:5px 10px;font-size:11.5px;min-height:28px;border-radius:var(--r-pill)}
 .btn.sm.done{background:linear-gradient(180deg,#A7F3C8,var(--c-mint));color:#08543A;box-shadow:0 8px 20px rgba(134,239,172,.5),inset 0 3px 6px rgba(255,255,255,.6)}
-.btnrow{display:flex;gap:10px;flex-wrap:wrap}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 
 /* ---------- 进度条（docs/DESIGN.md 第八节） ---------- */
 .progress{
@@ -428,9 +459,9 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
   height:0;opacity:0;overflow:hidden;
   transition:height .22s ease,opacity .3s ease,padding .22s ease;
 }
-.progress.on{height:46px;opacity:1;padding:12px 18px 4px}
+.progress.on{height:44px;opacity:1;padding:10px 18px 4px}
 .progress-track{
-  flex:1;min-width:0;height:11px;border-radius:var(--r-pill);
+  flex:1;min-width:0;height:10px;border-radius:var(--r-pill);
   background:var(--surface-3);
   box-shadow:inset 2px 2px 5px rgba(93,72,150,.24),inset -1px -1px 3px rgba(255,255,255,.5);
   overflow:hidden;
@@ -453,23 +484,52 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
   .progress.done .progress-label{color:var(--c-mint)}
   .progress.error .progress-label{color:var(--c-red)}
 }
-@media (max-width:600px){
-  .progress{padding:0 12px}
-  .progress.on{height:42px;padding:10px 12px 2px}
-  .progress-label{min-width:80px;font-size:11.5px}
-}
 
-/* ---------- 预览台 ---------- */
+/* ---------- 预览与检视舞台 ---------- */
 .stage{
   background:var(--surface);border-radius:var(--r-2xl);
   overflow:hidden;display:flex;flex-direction:column;
-  box-shadow:var(--clay-3);min-height:520px;
+  box-shadow:var(--clay-3);min-height:580px;
 }
-@media (max-width:767px){ .stage{min-height:400px} }
+@media (max-width:767px){ .stage{min-height:420px} }
 
-.stage-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:15px 18px}
-.stage-head .ttl{font-size:12px;font-weight:700;color:var(--text-2);display:flex;align-items:center;gap:8px}
+.stage-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:15px 18px 10px;
+}
+.stage-head .ttl-wrap{display:flex;align-items:center;gap:10px;min-width:0}
+.stage-head .ttl{font-size:12.5px;font-weight:700;color:var(--text-2);display:flex;align-items:center;gap:8px;white-space:nowrap}
 .stage-head .ttl::before{content:"";width:9px;height:9px;border-radius:50%;flex:none;background:var(--c-violet);box-shadow:0 0 8px rgba(167,139,250,.7)}
+.stage-head .hint{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* 检视工具栏（视图模式 + 缩放控制） */
+.inspect-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  margin:0 18px 10px;padding:7px 10px;
+  border-radius:var(--r-lg);background:var(--surface-2);box-shadow:var(--clay-pressed);
+}
+.inspect-seg{display:flex;gap:4px;flex-wrap:wrap}
+.inspect-seg button{
+  border:0;background:transparent;cursor:pointer;
+  font-size:12px;font-weight:600;color:var(--text-2);
+  padding:6px 12px;border-radius:var(--r-pill);
+  transition:all .15s;white-space:nowrap;
+}
+.inspect-seg button:hover:not(:disabled){color:var(--text)}
+.inspect-seg button.on{background:var(--surface);color:#5A3FC0;box-shadow:var(--clay-1)}
+@media (prefers-color-scheme: dark){ .inspect-seg button.on{background:var(--surface-3);color:var(--c-violet)} }
+.inspect-seg button:disabled{opacity:.4;cursor:not-allowed}
+
+.zoom-ctrl{display:flex;align-items:center;gap:5px}
+.zoom-ctrl button{
+  border:0;background:var(--surface);color:var(--text-2);cursor:pointer;
+  min-width:28px;height:28px;padding:0 9px;border-radius:var(--r-pill);
+  font-size:12px;font-weight:700;box-shadow:var(--clay-1);
+  transition:transform .12s,color .12s;font-variant-numeric:tabular-nums;
+}
+.zoom-ctrl button:hover:not(:disabled){color:var(--text);transform:translateY(-1px)}
+.zoom-ctrl button:disabled{opacity:.4;cursor:not-allowed}
+
 .stage-body{flex:1;display:flex;min-height:0}
 @media (max-width:860px){ .stage-body{flex-direction:column} }
 
@@ -477,22 +537,65 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
 .pane + .pane{border-left:1px dashed var(--line)}
 @media (max-width:860px){ .pane + .pane{border-left:0;border-top:1px dashed var(--line)} }
 
-.pane-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 18px;font-size:11.5px;font-weight:600;color:var(--text-3)}
+.pane-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 18px;font-size:11.5px;font-weight:600;color:var(--text-3)}
 .pane-head .hint{font-variant-numeric:tabular-nums}
 
 .canvas-wrap{
-  flex:1;display:grid;place-items:center;padding:22px;min-height:250px;overflow:auto;
+  flex:1;display:grid;place-items:center;padding:18px;min-height:340px;overflow:auto;
   margin:0 16px 16px;border-radius:var(--r-lg);
   background-color:var(--surface-2);
   background-image:radial-gradient(circle at 1px 1px, rgba(140,132,166,.30) 1px, transparent 0);
   background-size:14px 14px;
   box-shadow:var(--clay-pressed);
+  position:relative;
 }
 .canvas-wrap.plain{background-image:none}
-.canvas-wrap img{max-width:100%;max-height:420px;display:block;object-fit:contain;border-radius:var(--r-sm)}
+.canvas-wrap img{max-width:100%;max-height:460px;display:block;object-fit:contain;border-radius:var(--r-sm)}
+.canvas-wrap.zoomable{
+  display:block;overflow:hidden;padding:0;cursor:grab;user-select:none;touch-action:none;
+}
+.canvas-wrap.zoomable.grabbing{cursor:grabbing}
+.vp-layer{
+  position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  transform-origin:center center;will-change:transform;pointer-events:none;
+}
+.vp-layer img{max-width:none;max-height:none;border-radius:0;image-rendering:auto}
+.vp-layer img.pixelated{image-rendering:pixelated}
+
+/* 拉链对比模式 */
+.split-box{
+  position:relative;flex:1;margin:0 16px 16px;min-height:420px;
+  border-radius:var(--r-lg);overflow:hidden;
+  background-color:var(--surface-2);
+  background-image:radial-gradient(circle at 1px 1px, rgba(140,132,166,.30) 1px, transparent 0);
+  background-size:14px 14px;
+  box-shadow:var(--clay-pressed);
+  cursor:grab;user-select:none;touch-action:none;
+}
+.split-box.grabbing{cursor:grabbing}
+.split-clip{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.split-badge{
+  position:absolute;top:12px;z-index:5;padding:4px 10px;border-radius:var(--r-pill);
+  background:rgba(42,35,64,.72);color:#fff;font-size:11px;font-weight:600;backdrop-filter:blur(6px);pointer-events:none;
+}
+.split-badge.left{left:12px}
+.split-badge.right{right:12px}
+.split-divider{
+  position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;z-index:6;
+  background:linear-gradient(180deg,var(--c-violet),var(--c-pink));
+  box-shadow:0 0 12px rgba(139,111,240,.65);cursor:ew-resize;
+}
+.split-knob{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:34px;height:34px;border-radius:50%;
+  background:var(--surface);color:#5A3FC0;box-shadow:var(--clay-2);
+  display:grid;place-items:center;font-size:12px;font-weight:800;
+}
+
 @media (max-width:767px){
-  .canvas-wrap{padding:14px;min-height:190px;margin:0 12px 12px}
-  .canvas-wrap img{max-height:290px}
+  .canvas-wrap{padding:14px;min-height:220px;margin:0 12px 12px}
+  .canvas-wrap img{max-height:300px}
+  .split-box{min-height:280px;margin:0 12px 12px}
 }
 
 .stats{
@@ -500,23 +603,23 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
   background:var(--line);margin:0 16px 16px;border-radius:var(--r-lg);overflow:hidden;
 }
 @media (max-width:600px){ .stats{grid-template-columns:repeat(2,minmax(0,1fr))} }
-.stat{background:var(--surface);padding:13px 15px;min-width:0}
+.stat{background:var(--surface);padding:12px 15px;min-width:0}
 .stat .k{font-size:11.5px;color:var(--text-3);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.stat .v{font-size:15px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat .v{font-size:15px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat .v small{font-size:11.5px;font-weight:600;color:var(--text-3);margin-left:4px}
 
 .empty{
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
-  color:var(--text-2);font-size:13px;font-weight:600;padding:58px 20px;text-align:center;flex:1;
+  color:var(--text-2);font-size:13px;font-weight:600;padding:56px 20px;text-align:center;flex:1;
 }
 .empty .big{
-  width:76px;height:76px;border-radius:var(--r-xl);display:grid;place-items:center;
+  width:72px;height:72px;border-radius:var(--r-xl);display:grid;place-items:center;
   color:#4F35B8;background:linear-gradient(180deg,#EDE6FF,#D8CAFB);box-shadow:var(--clay-violet);
 }
 @media (prefers-color-scheme: dark){
   .empty .big{color:#fff;background:linear-gradient(180deg,#4A3A7A,#382C60)}
 }
-.empty .sub{font-size:12px;font-weight:500;max-width:320px;line-height:1.55;color:var(--text-3)}
+.empty .sub{font-size:12px;font-weight:500;max-width:340px;line-height:1.55;color:var(--text-3)}
 
 .hint{font-size:12px;color:var(--text-3);line-height:1.5;font-weight:500}
 .hidden{display:none !important}
@@ -535,7 +638,7 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
 .tip-pop{
   position:absolute;bottom:calc(100% + 9px);left:50%;
   transform:translateX(-50%) translateY(3px);
-  width:max-content;max-width:230px;padding:9px 12px;
+  width:max-content;max-width:235px;padding:9px 12px;
   background:var(--surface);border-radius:var(--r-md);
   box-shadow:var(--clay-3);
   font-size:11.5px;font-weight:500;line-height:1.55;color:var(--text-2);
@@ -543,41 +646,33 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
   opacity:0;pointer-events:none;z-index:70;
   transition:opacity .16s ease,transform .16s ease;
 }
-.tip:hover .tip-pop,.tip:focus .tip-pop{
-  opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)
-}
+.tip:hover .tip-pop,.tip:focus .tip-pop{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
 .tip.anchor-right .tip-pop{left:auto;right:-4px;transform:translateY(3px)}
 .tip.anchor-right:hover .tip-pop,.tip.anchor-right:focus .tip-pop{transform:translateY(0)}
-@media (prefers-color-scheme: dark){
-  .tip:hover,.tip:focus{color:var(--c-violet)}
-}
+@media (prefers-color-scheme: dark){ .tip:hover,.tip:focus{color:var(--c-violet)} }
+
 .spinner{width:14px;height:14px;border:2.5px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:spin .65s linear infinite;flex:none}
 .btn.ghost .spinner{border-color:rgba(93,84,120,.25);border-top-color:var(--text-2)}
 @keyframes spin{to{transform:rotate(360deg)}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 
-/* ---------- 右上角开发者信息（圆角矩形按钮 + 展开面板） ---------- */
+/* ---------- 顶栏右侧操作 ---------- */
 .top-actions{display:flex;align-items:center;gap:10px;flex:none}
 .dev-wrap{position:relative}
-.dev-btn{
+.dev-btn,.go-link{
   display:inline-flex;align-items:center;gap:7px;
   padding:8px 14px;border-radius:var(--r-md);
   border:0;cursor:pointer;font:inherit;
   font-size:12.5px;font-weight:600;color:var(--text-2);
-  background:var(--surface);box-shadow:var(--clay-1);
+  background:var(--surface);box-shadow:var(--clay-1);text-decoration:none;white-space:nowrap;
   transition:box-shadow var(--ease),transform var(--ease),color var(--ease);
 }
-.dev-btn:hover{color:var(--text);transform:translateY(-2px);box-shadow:var(--clay-2)}
-.dev-btn:active{transform:translateY(1px);box-shadow:var(--clay-pressed)}
+.dev-btn:hover,.go-link:hover{color:var(--text);transform:translateY(-2px);box-shadow:var(--clay-2)}
+.dev-btn:active,.go-link:active{transform:translateY(1px);box-shadow:var(--clay-pressed)}
 .dev-btn[aria-expanded="true"]{color:#5A3FC0;box-shadow:var(--clay-2)}
-.dev-btn .caret{
-  font-size:11px;display:inline-block;color:var(--text-3);
-  transition:transform var(--ease);transform:rotate(90deg);
-}
+.dev-btn .caret{font-size:11px;display:inline-block;color:var(--text-3);transition:transform var(--ease);transform:rotate(90deg)}
 .dev-btn[aria-expanded="true"] .caret{transform:rotate(-90deg)}
-@media (prefers-color-scheme: dark){
-  .dev-btn[aria-expanded="true"]{color:var(--c-violet)}
-}
+@media (prefers-color-scheme: dark){ .dev-btn[aria-expanded="true"]{color:var(--c-violet)} }
 
 .dev-panel{
   position:absolute;top:calc(100% + 10px);right:0;z-index:60;
@@ -586,18 +681,12 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
   box-shadow:var(--clay-3);
 }
 .dev-panel[hidden]{display:none}
-.dev-head{
-  display:flex;align-items:center;gap:11px;
-  padding-bottom:12px;margin-bottom:12px;
-  border-bottom:1px dashed var(--line);
-}
+.dev-head{display:flex;align-items:center;gap:11px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px dashed var(--line)}
 .dev-avatar{
   width:42px;height:42px;border-radius:var(--r-md);flex:none;padding:6px;
   background:linear-gradient(180deg,#EFE8FF,#DCCFFB);box-shadow:var(--clay-violet);
 }
-@media (prefers-color-scheme: dark){
-  .dev-avatar{background:linear-gradient(180deg,#4A3A7A,#382C60)}
-}
+@media (prefers-color-scheme: dark){ .dev-avatar{background:linear-gradient(180deg,#4A3A7A,#382C60)} }
 .dev-head b{display:block;font-size:13px;font-weight:700;line-height:1.35}
 .dev-head span{display:block;font-size:11.5px;color:var(--text-3);font-weight:500}
 .dev-row{display:flex;gap:10px;font-size:12px;margin-bottom:9px;line-height:1.5}
@@ -609,48 +698,29 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
   margin-top:14px;padding:11px;border-radius:var(--r-pill);
   background:linear-gradient(180deg,#BCA6FD,var(--c-violet-d));
   color:#fff;font-size:12.5px;font-weight:700;text-decoration:none;
-  box-shadow:var(--clay-violet);
-  transition:transform var(--ease),box-shadow var(--ease);
+  box-shadow:var(--clay-violet);transition:transform var(--ease),box-shadow var(--ease);
 }
 .dev-link:hover{transform:translateY(-2px)}
-.dev-link:active{transform:translateY(1px)}
-.dev-link:focus-visible{outline:2px solid var(--c-violet);outline-offset:3px}
-
-/* 姊妹工具跳转：与 .dev-btn 同一套 clay 视觉，但语义是链接（新窗口打开） */
-.go-link{
-  display:inline-flex;align-items:center;gap:7px;
-  padding:8px 14px;border-radius:var(--r-md);
-  font-size:12.5px;font-weight:600;color:var(--text-2);
-  background:var(--surface);box-shadow:var(--clay-1);
-  text-decoration:none;white-space:nowrap;
-  transition:box-shadow var(--ease),transform var(--ease),color var(--ease);
-}
-.go-link:hover{color:var(--text);transform:translateY(-2px);box-shadow:var(--clay-2)}
-.go-link:active{transform:translateY(1px)}
-.go-link:focus-visible{outline:2px solid var(--c-violet);outline-offset:3px}
 
 @media (max-width:640px){
   .top-actions{gap:8px}
-  .dev-btn{padding:8px 11px}
-  .dev-btn-t{display:none}
-  .go-link{padding:8px 11px}
-  .go-link-t{display:none}
+  .dev-btn,.go-link{padding:8px 11px}
+  .dev-btn-t,.go-link-t{display:none}
   .dev-panel{width:min(300px, calc(100vw - 32px));right:-4px}
 }
 
-/* ---------- 可访问性 ---------- */
 @media (prefers-reduced-motion: reduce){
   *{animation-duration:.01ms !important;transition-duration:.01ms !important}
 }
 @media (prefers-contrast: more){
-  .card,.stage,.btn,.preset,.chip,.drop,.seg,.filetag,.canvas-wrap,.progress-track{
+  .card,.stage,.btn,.preset,.chip,.drop,.seg,.filetag,.canvas-wrap,.progress-track,.inspect-bar{
     box-shadow:0 0 0 2px var(--text) !important;
   }
 }
 </style>
 </head>
 <body>
-<h2 class="sr-only">KOKA-VectorKit 纯前端矢量转换器，提供位图转矢量、矢量转位图与 SVG 优化压缩</h2>
+<h2 class="sr-only">KOKA-VectorKit 纯前端矢量转换工作台，提供位图转矢量、矢量转位图、纯色去背景与 SVG 优化压缩</h2>
 
 <div class="shell">
 
@@ -659,14 +729,13 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
       <div class="mark"><img src="./public/icon-light-64.png" alt=""></div>
       <div>
         <h1>KOKA-VectorKit<span class="ver">{{VERSION}}</span></h1>
-        <p>纯前端矢量转换与抠图 · 文件从不离开浏览器</p>
+        <p>纯前端矢量转换工作台 · 文件全程保留在本地浏览器</p>
       </div>
     </div>
     <div class="top-actions">
       <a class="go-link" href="https://koka-eraser.pages.dev" target="_blank" rel="noopener"
          title="KOKA-Eraser · 框选消除艺术字/碎块（新窗口打开）">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 8.5V6a2 2 0 0 1 2-2h2.5"/><path d="M15.5 4H18a2 2 0 0 1 2 2v2.5"/>
           <path d="M20 15.5V18a2 2 0 0 1-2 2h-2.5"/><path d="M8.5 20H6a2 2 0 0 1-2-2v-2.5"/>
           <path d="M9 12h6" opacity=".45"/>
@@ -705,236 +774,205 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
     </div>
   </header>
 
+  <div class="nav-row">
+    <nav class="tabs" role="tablist" aria-label="功能导航">
+      <button class="tab active" data-tab="r2v" role="tab" aria-selected="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 14h7v7h-7z"/><path d="M14 3h7v7h-7z" opacity=".45"/><path d="M3 14h7v7H3z" opacity=".45"/></svg>
+        位图→矢量
+      </button>
+      <button class="tab" data-tab="v2r" role="tab" aria-selected="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.6" cy="8.6" r="1.7"/><path d="M21 15.5l-4.6-4.6L6.5 21"/></svg>
+        矢量→位图
+      </button>
+      <button class="tab" data-tab="matte" role="tab" aria-selected="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z" opacity=".45"/><path d="M9.5 14.5L6 11l2-2 3.5 3.5"/><path d="M14.5 9.5L18 13l-2 2-3.5-3.5"/><path d="M11 8.2l4.8 4.8"/></svg>
+        去背景
+      </button>
+      <button class="tab" data-tab="opt" role="tab" aria-selected="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5.5 8.2L12 3l6.5 5.2"/><path d="M5.5 15.8L12 21l6.5-5.2"/></svg>
+        优化
+      </button>
+    </nav>
+  </div>
 
-  <!-- ============ 位图转矢量 ============ -->
+  <div class="notice hidden" id="noticeBar" role="status">
+    <span class="notice-msg" id="noticeMsg"></span>
+    <button class="notice-close" id="noticeClose" type="button" aria-label="关闭提示">×</button>
+  </div>
+
+  <!-- ============ Tab 1：位图转矢量 ============ -->
   <section class="panel active" id="panel-r2v">
     <div class="col">
 
-
-      <div class="card" id="settingsCard">
-        <div class="set-tabs" id="setTabs">
-          <button class="set-tab on" data-set="tpl" type="button">模板</button>
-          <button class="set-tab" data-set="engine" type="button">引擎</button>
-          <button class="set-tab" data-set="params" type="button">参数</button>
-          <button class="set-tab" data-set="pre" type="button">预处理</button>
-          <button class="set-tab" data-set="post" type="button">后处理</button>
-          <button class="set-tab" data-set="out" type="button">输出</button>
+      <div class="card">
+        <div class="card-head-row">
+          <h3>1 · 输入位图</h3>
+          <span class="hint">PNG · JPG · WebP</span>
         </div>
-        <div class="set-pane on" data-pane="tpl">
-          <div class="card hidden" id="recoBox" style="margin-bottom:12px;padding:12px;border:1px dashed var(--c-violet);border-radius:12px;background:var(--surface-2)">
-            <div style="font-size:13px;font-weight:600;color:var(--text)"><span id="recoType">检测中…</span><span id="recoMeta" style="font-weight:400;color:var(--text-3);font-size:12px"></span></div>
-            <div id="recoReason" style="font-size:12px;color:var(--text-2);margin:5px 0 9px"></div>
-            <button class="preset on" id="recoApply" type="button" style="width:100%"><span class="p1">套用推荐</span><span class="p2">一键配置全部参数</span></button>
+        <button class="drop" id="drop1" type="button">
+          <div class="ico">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
+            </svg>
           </div>
-          <div class="hint" style="margin-bottom:10px">点击即套用<b>整套配置</b>（同时覆盖引擎参数、预处理与后处理设置）。<br>注意：与引擎上方的「预设」不同 —— 预设只切换<b>引擎档位</b>。</div>
-          <div class="presets" id="templates"></div>
-          <div class="hint hidden" id="tplStatus" style="margin-top:10px"></div>
+          <div class="t1">点击选择，或拖拽图片到此处 / 右侧舞台</div>
+          <div class="t2">推荐扁平 Logo、图标文字或卡通插画</div>
+        </button>
+        <div class="demo-row">
+          <span class="hint">没有现成图片？</span>
+          <button class="btn ghost xs" id="demo1Color" type="button">彩色图形示例</button>
+          <button class="btn ghost xs" id="demo1Line" type="button">黑白线稿示例</button>
         </div>
-        <div class="set-pane" data-pane="engine">
-          <div class="seg seg-eng" id="engineSeg" style="margin-bottom:14px">
-            <button data-engine="vtracer" class="on" type="button" title="VTracer · 全彩描摹（默认引擎）">VTracer · 彩色</button>
-            <button data-engine="potrace" type="button" title="Potrace · 黑白 / 黑白稿">Potrace · 黑白</button>
-            <button data-engine="imagetracer" type="button" title="ImageTracer · 实验引擎：纯保真更高，但节点与体积可能极大">ImageTracer · 实验</button>
-          </div>
-          <div class="presets" id="presets"></div>
-        </div>
-
-        <div class="set-pane" data-pane="params">
-          <div id="params"></div>
-          <button class="toggle" id="advToggle" type="button" style="margin-top:15px"><span class="caret">›</span>高级参数</button>
-          <div class="adv" id="advBox"></div>
-        </div>
-
-      <div class="set-pane" data-pane="pre">
-          <div class="row">
-            <label for="preSize">转换尺寸上限
-              <span class="tip" tabindex="0" aria-label="转换尺寸说明">
-                ?
-                <span class="tip-pop" role="tooltip">矢量化后的色块数随像素数增长，超出实际印刷需要的尺寸只是浪费。吊牌按 300dpi 计算时，1200–1600px 通常已足够。</span>
-              </span>
-            </label>
-            <select id="preSize">
-              <option value="0">不限</option>
-              <option value="2400">2400 px</option>
-              <option value="1600" selected>1600 px</option>
-              <option value="1200">1200 px</option>
-              <option value="800">800 px</option>
-            </select>
-          </div>
-          <label class="row" style="cursor:pointer">
-            <input type="checkbox" id="preDenoise" checked>
-            <span style="flex:1;font-weight:600">中值去噪<span class="hint">　清除孤立噪点</span></span>
-          </label>
-          <label class="row" style="cursor:pointer">
-            <input type="checkbox" id="preContrast">
-            <span style="flex:1;font-weight:600">对比度感知降噪
-              <span class="tip" tabindex="0" aria-label="对比度感知降噪说明">
-                ?
-                <span class="tip-pop" role="tooltip"><b>默认关闭。</b>只抹平"局部对比度低"的像素（压缩噪点/杂色），<b>完整保留真实边缘</b>。用于让「去噪」可以用<b>更小</b>的阈值：细节留得更多，同时噪声碎块不回来。<br>实测（bc 1024²）：配合「去噪 4」时 PSNR <b>+1.74 dB</b>（32.75 → 34.49，该尺寸下历史最佳）；干净插画上则几乎无变化（本来就没噪声可去），约 +180ms。<br>压缩过或带明显噪点的照片/素材最有效。</span>
-              </span>
-            </span>
-          </label>
-          <div class="row">
-            <label for="preRes">描摹分辨率
-              <span class="tip" tabindex="0" aria-label="描摹分辨率说明">
-                ?
-                <span class="tip-pop" role="tooltip"><b>×2（推荐）</b>：描摹前把位图放大 2 倍，边缘台阶减半。<b>实测四张图全部不亏</b>：小图 +0.6~+1.6dB，碎块数不增；大图（Bon Cho 1280²）PSNR +3.3dB，代价约 +1s。<br><b>×3 只对低分辨率线稿/印章有效</b>：366px 曼陀罗 +3.7dB，但碎块变成 2.5 倍、体积 5.7 倍、耗时约 19 倍；<b>扁平色块图会掉 2dB，纹理图掉 0.4dB</b>，×4 掉得更多。不是「越细越好」。<br>「自动」= 仅短边 &lt;800px 的小图放大 ×2（默认）；「关闭」= 按原尺寸描摹。</span>
-              </span>
-            </label>
-            <select id="preRes">
-              <option value="0">关闭</option>
-              <option value="auto" selected>自动（预算内 ×2）</option>
-              <option value="2">×2（稳妥）</option>
-              <option value="3">×3（仅线稿；扁平图会变差）</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="preSmooth">保边平滑
-              <span class="tip" tabindex="0" aria-label="保边平滑说明">
-                ?
-                <span class="tip-pop" role="tooltip">双边滤波：抹平渐变过渡与纹理，但保留轮廓边界。强度过高会让细小的真实细节一起消失。</span>
-              </span>
-            </label>
-            <input type="range" id="preSmooth" min="0" max="3" value="0">
-            <output id="preSmoothV">0</output>
-          </div>
-          <div class="row" style="margin-bottom:0">
-            <label for="preColors">颜色数上限
-              <span class="tip anchor-right" tabindex="0" aria-label="颜色数说明">
-                ?
-                <span class="tip-pop" role="tooltip">中值切割量化：把位图颜色压到指定上限。这是减少色块最有效的一项——印刷吊牌通常 4–12 色即可。「不限」则不改动颜色。</span>
-              </span>
-            </label>
-            <select id="preColors">
-              <option value="0" selected>不限</option>
-              <option value="4">4 色（专色 / 扁平）</option>
-              <option value="8">8 色</option>
-              <option value="16">16 色</option>
-              <option value="24">24 色</option>
-              <option value="32">32 色</option>
-              <option value="48">48 色（推荐）</option>
-              <option value="64">64 色</option>
-            </select>
-          </div>
-          <div class="hint hidden" id="preStatus" style="margin-top:12px"></div>
-          <div class="hint" style="margin-top:10px">
-            实测（多色渐变素材）：<b>48–64 色</b>时图形对象数已减少约 60%，视觉几乎无损；
-            24 色以下开始出现肉眼可见的色带，4–8 色适合专色印刷或扁平化风格。
-            若素材不含平滑渐变（大色块、线稿），建议选「不限」。
-          </div>
+        <div id="file1"></div>
       </div>
 
-      <div class="set-pane" data-pane="post">
-          <div class="row" style="margin:0">
-            <label for="mergeOn" style="cursor:pointer;font-weight:600;color:var(--text)">同色路径合并</label>
-            <span class="tip anchor-right" tabindex="0" aria-label="同色路径合并说明">
-              ?
-              <span class="tip-pop" role="tooltip">把填充色相同的闭合路径做<b>几何布尔并集</b>合并为单一路径，重叠区域真正合并（不同于 SVGO 的字符串拼接）。可大幅减少 CorelDRAW 等软件的对象数量与卡顿。开放线条、描边轮廓、渐变／图案填充、遮罩内对象、位图均不参与。需与「图像预处理」的颜色量化配合，单独使用收益有限。</span>
-            </span>
-            <input type="checkbox" id="mergeOn" checked>
-          </div>
-          <div class="row" id="mergeTolRow" style="margin-top:12px;margin-bottom:0">
-            <label for="mergeTol">锚点简化容差 <span class="hint">px</span></label>
-            <input type="range" id="mergeTol" min="1" max="200" value="50">
-            <output id="mergeTolV">0.50</output>
-          </div>
+      <div class="card">
+        <div class="card-head-row">
+          <h3>2 · 转换风格</h3>
+          <span class="hint" id="sumTpl">默认均衡</span>
+        </div>
+        <div class="reco hidden" id="recoBox">
+          <div class="reco-top"><span id="recoType">检测中…</span><span class="reco-meta" id="recoMeta"></span></div>
+          <div class="reco-desc" id="recoReason"></div>
+          <button class="btn ghost sm" id="recoApply" type="button" style="width:100%"><span class="p1">套用推荐方案</span></button>
+        </div>
+        <div class="presets" id="templates"></div>
+        <div class="hint hidden" id="tplStatus" style="margin-top:9px"></div>
 
-          <div class="row" style="margin-top:16px;margin-bottom:0">
-            <label for="fragOn" style="cursor:pointer;font-weight:600;color:var(--text)">碎块清理</label>
-            <span class="tip anchor-right" tabindex="0" aria-label="碎块清理说明">
-              ?
-              <span class="tip-pop" role="tooltip">删除面积小于阈值的孤立碎块（描摹与减色残留的噪点块）。阈值单位为像素面积，建议 4–10；设得过大可能误删细小但真实的元素（如高光点、细小文字笔画）。</span>
+        <div class="quick-opts">
+          <label class="row" style="cursor:pointer">
+            <input type="checkbox" id="fillSnap" checked>
+            <span style="flex:1;font-weight:600;font-size:12.5px">归并近似碎色块</span>
+            <span class="tip anchor-right" tabindex="0" aria-label="归并近似碎色块说明">?
+              <span class="tip-pop" role="tooltip">把抗锯齿产生的极近色合并成统一色块，减少碎片数量。线稿或严格不改色时可关闭。</span>
             </span>
-            <input type="checkbox" id="fragOn" checked>
-          </div>
-          <div class="row" id="fragRow" style="margin-top:12px;margin-bottom:0">
-            <label for="fragTol">面积阈值 <span class="hint">px²</span></label>
-            <input type="range" id="fragTol" min="1" max="60" value="6">
-            <output id="fragTolV">6</output>
-          </div>
-
-          <div class="row" style="margin-top:16px;margin-bottom:0">
-            <label for="refineOn" style="cursor:pointer;font-weight:600;color:var(--text)">重栅格化精修</label>
-            <span class="tip anchor-right" tabindex="0" aria-label="重栅格化精修说明">
-              ?
-              <span class="tip-pop" role="tooltip"><b>实验功能 · 默认关闭</b>。把结果重新栅格化、与原图逐像素比误差，再对误差最大的少量锚点做坐标下降微调。<br>实测（Bon Cho 800²）：MSE −3.0%、PSNR +0.14 dB，耗时约 6.5 s。<br><b>建议优先用「预处理 → 描摹分辨率 ×2」</b>（MSE −53%、约 +1.3 s），收益大得多。<br>误差未下降时自动整体回滚，不会写回更差的结果。</span>
+          </label>
+          <label class="row" style="cursor:pointer">
+            <input type="checkbox" id="dropBg" checked>
+            <span style="flex:1;font-weight:600;font-size:12.5px">剥离白色背景层</span>
+            <span class="tip anchor-right" tabindex="0" aria-label="剥离白色背景层说明">?
+              <span class="tip-pop" role="tooltip">自动去掉铺满画布的白色底板（不误删眼白与主体白色），避免导入设计软件后白板盖住内容。</span>
             </span>
-            <input type="checkbox" id="refineOn">
-          </div>
-
-          <div class="row" style="margin-top:16px;margin-bottom:0">
-            <label for="smoothEdge">边缘平滑</label>
-            <span class="tip anchor-right" tabindex="0" aria-label="边缘平滑说明">
-              ?
-              <span class="tip-pop" role="tooltip"><b>轻度</b>：近直线曲线段转直 + 折线去抖（零变形，对直边图形有效）。<br><b>标准</b>：重采样简化 + <b>全曲线拟合</b>——简化后的轮廓整体拟合成过锚点的平滑曲线，锯齿显著减少，细节与直角保留。<br><b>强化</b>：同标准，曲线更饱满、平滑阈值更宽。<br>硬边保护：直角与锐角不会被磨圆。容差需大于边缘抖动的峰峰值才会删点，建议 0.5 以上。</span>
+          </label>
+          <label class="row" style="cursor:pointer">
+            <input type="checkbox" id="strokeComp" checked>
+            <span style="flex:1;font-weight:600;font-size:12.5px">同色描边防白缝</span>
+            <span class="tip anchor-right" tabindex="0" aria-label="同色描边防白缝说明">?
+              <span class="tip-pop" role="tooltip">给相邻拼接色块补 0.7px 同色细描边，盖住浏览器渲染时的半像素白缝。</span>
             </span>
-            <input type="range" id="smoothEdge" min="0" max="3" value="1">
-            <output id="smoothEdgeV">轻度</output>
-          </div>
+          </label>
+        </div>
 
-          <div class="hint hidden" id="mergeStatus" style="margin-top:12px"></div>
-          <div class="hint" style="margin-top:10px">
-            后处理在本地完成，决定最终交稿文件里的图形对象数
-          </div>
+        <button class="btn" id="run1" type="button" disabled style="margin-top:15px">开始转换</button>
       </div>
 
-      <div class="set-pane" data-pane="out">
-          <div class="row" style="margin:0">
-            <label for="svgoOn" style="cursor:pointer;font-weight:600;color:var(--text)">SVGO 优化路径</label>
-            <span class="tip" tabindex="0" aria-label="SVGO 优化说明">
-              ?
-              <span class="tip-pop" role="tooltip">精简冗余节点与坐标精度，通常可减小 30–70% 体积。导入 CorelDRAW 等老软件时可关闭，配合「导出兼容性」使用。</span>
-            </span>
-            <input type="checkbox" id="svgoOn" checked>
+      <div class="card collapsible" id="foldAdv">
+        <button class="card-head" type="button" aria-expanded="false" aria-controls="foldAdvBody">
+          <h3>3 · 高级微调</h3>
+          <span class="card-sum" id="sumAdv">VTracer · 自动×2 · SVGO</span>
+          <span class="caret">›</span>
+        </button>
+        <div class="card-body" id="foldAdvBody">
+          <div class="set-tabs" id="setTabs">
+            <button class="set-tab on" data-set="engine" type="button">引擎参数</button>
+            <button class="set-tab" data-set="pre" type="button">图像预处理</button>
+            <button class="set-tab" data-set="post" type="button">矢量后处理</button>
           </div>
-          <div class="row" style="margin-top:14px;margin-bottom:0">
-            <label for="exportMode">导出兼容性
-              <span class="tip" tabindex="0" aria-label="导出兼容性说明">
-                ?
-                <span class="tip-pop" role="tooltip">标准 SVG 体积更小；CorelDRAW X4 等老软件模式会改用绝对坐标并内联样式，避免导入后图形错位。<br>注意：老软件模式下会自动跳过 SVGO（其紧凑输出会加剧老解析器出错）。</span>
-              </span>
+
+          <div class="set-pane on" data-pane="engine">
+            <div class="seg seg-eng" id="engineSeg" style="margin-bottom:12px">
+              <button data-engine="vtracer" class="on" type="button">VTracer · 彩色</button>
+              <button data-engine="potrace" type="button">Potrace · 黑白</button>
+              <button data-engine="imagetracer" type="button">ImageTracer · 实验</button>
+            </div>
+            <div class="presets" id="presets" style="margin-bottom:14px"></div>
+            <div id="params"></div>
+            <button class="toggle" id="advToggle" type="button" style="margin-top:14px"><span class="caret">›</span>底层引擎细参</button>
+            <div class="adv" id="advBox"></div>
+          </div>
+
+          <div class="set-pane" data-pane="pre">
+            <div class="row">
+              <label for="preSize">转换尺寸上限</label>
+              <select id="preSize">
+                <option value="0">不限</option>
+                <option value="2400">2400 px</option>
+                <option value="1600" selected>1600 px</option>
+                <option value="1200">1200 px</option>
+                <option value="800">800 px</option>
+              </select>
+            </div>
+            <div class="row">
+              <label for="preRes">描摹分辨率</label>
+              <select id="preRes">
+                <option value="0">关闭（1× 原尺寸）</option>
+                <option value="auto" selected>自动（预算内 ×2）</option>
+                <option value="2">强制 ×2</option>
+                <option value="3">×3（仅低清线稿）</option>
+              </select>
+            </div>
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" id="preDenoise" checked>
+              <span style="flex:1;font-weight:600;font-size:12.5px">中值去噪 <span class="hint">清除孤立噪点</span></span>
             </label>
-            <select id="exportMode">
-              <option value="modern">标准 SVG</option>
-              <option value="legacy" selected>CorelDRAW X4 等老软件</option>
-            </select>
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" id="preContrast">
+              <span style="flex:1;font-weight:600;font-size:12.5px">对比度感知降噪</span>
+            </label>
+            <div class="row">
+              <label for="preSmooth">保边平滑</label>
+              <input type="range" id="preSmooth" min="0" max="3" value="0">
+              <output id="preSmoothV">0</output>
+            </div>
+            <div class="row" style="margin-bottom:0">
+              <label for="preColors">颜色数上限</label>
+              <select id="preColors">
+                <option value="0" selected>不限</option>
+                <option value="4">4 色</option>
+                <option value="8">8 色</option>
+                <option value="16">16 色</option>
+                <option value="24">24 色</option>
+                <option value="32">32 色</option>
+                <option value="48">48 色</option>
+                <option value="64">64 色</option>
+              </select>
+            </div>
+            <div class="hint hidden" id="preStatus" style="margin-top:10px"></div>
           </div>
-          <div style="border-top:1px dashed var(--line);margin-top:14px;padding-top:14px">
-            <div class="row" style="margin:0">
-              <label for="fillSnap" style="cursor:pointer;font-weight:600;color:var(--text)">近似色合并</label>
-              <span class="tip" tabindex="0" aria-label="近似色合并说明">
-                ?
-                <span class="tip-pop" role="tooltip">把色差极小的填充色归并成同一个色，让「同色路径合并」真正生效。<br>描摹结果里同一视觉色常带 ±2~3 的色差，不归并就会被当成不同颜色各自成块 —— 这是「色块不合并 / 碎块多」的主因。<br>v8.6 已修复「合并后复合路径被挖空」的缺陷：bc 实测路径 94 → 53、PSNR 33.07 → 33.04（≈无损失）。</span>
-              </span>
-              <input type="checkbox" id="fillSnap" checked>
+
+          <div class="set-pane" data-pane="post">
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" id="svgoOn" checked>
+              <span style="flex:1;font-weight:600;font-size:12.5px">SVGO 清洁压缩 <span class="hint">标准 SVG 精简</span></span>
+            </label>
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" id="mergeOn" checked>
+              <span style="flex:1;font-weight:600;font-size:12.5px">同色路径合并（布尔并集）</span>
+            </label>
+            <div class="row" id="mergeTolRow">
+              <label for="mergeTol">锚点简化容差 <span class="hint">px</span></label>
+              <input type="range" id="mergeTol" min="1" max="200" value="50">
+              <output id="mergeTolV">0.50</output>
             </div>
-            <div class="row" style="margin-top:14px">
-              <label for="dropBg" style="cursor:pointer;font-weight:600;color:var(--text)">剥离白色背景层</label>
-              <span class="tip" tabindex="0" aria-label="剥离背景说明">
-                ?
-                <span class="tip-pop" role="tooltip">删除「近白且包住整个画布」的那条背景路径（同时要求它接近纯白；插画里的大块白色主体不会被误删）。它在编辑器里是一块巨大的白板，移动它会盖住图形；其抗锯齿边也是边缘白晕的来源。预览区本身有白底，删除后观感不变。</span>
-              </span>
-              <input type="checkbox" id="dropBg" checked>
+            <label class="row" style="cursor:pointer">
+              <input type="checkbox" id="fragOn" checked>
+              <span style="flex:1;font-weight:600;font-size:12.5px">碎块清理</span>
+            </label>
+            <div class="row" id="fragRow">
+              <label for="fragTol">面积阈值 <span class="hint">px²</span></label>
+              <input type="range" id="fragTol" min="1" max="60" value="6">
+              <output id="fragTolV">6</output>
             </div>
-            <div class="row" style="margin-top:14px;margin-bottom:0">
-              <label for="strokeComp" style="cursor:pointer;font-weight:600;color:var(--text)">同色描边补偿</label>
-              <span class="tip anchor-right" tabindex="0" aria-label="描边补偿说明">
-                ?
-                <span class="tip-pop" role="tooltip"><b>这是消除「边缘白边」的关键</b>：相邻色块各自抗锯齿会在拼接处留 0.5px 白缝，给每个形状加一条<b>与填充同色</b>的细描边即可盖住（Vector Magic 的「勾画 + 填充」策略）。<br>⚠️ 切割类流程（乙烯 / 激光 / 绣花）每个形状会被切两次，此类用途请关闭。</span>
-              </span>
-              <input type="checkbox" id="strokeComp" checked>
+            <div class="row">
+              <label for="smoothEdge">边缘平滑</label>
+              <input type="range" id="smoothEdge" min="0" max="3" value="0">
+              <output id="smoothEdgeV">关闭</output>
             </div>
-          </div>
-          <div style="border-top:1px dashed var(--line);margin-top:14px;padding-top:14px">
-            <div class="row" style="margin:0">
-              <label for="epsTransparent" style="cursor:pointer;font-weight:600;color:var(--text)">CMYK EPS 透明底</label>
-              <span class="tip anchor-right" tabindex="0" aria-label="CMYK EPS 说明">
-                ?
-                <span class="tip-pop" role="tooltip">「下载 EPS」输出印刷用 CMYK 文件；透明底不铺白底矩形，背景即纸张／下承印物，不勾选则输出白底。EPS 无 alpha 通道，半透明会按不透明处理。</span>
-              </span>
-              <input type="checkbox" id="epsTransparent" checked>
-            </div>
-            <div class="hint hidden" id="epsStatus" style="margin-top:10px"></div>
+            <label class="row" style="cursor:pointer;margin-bottom:0">
+              <input type="checkbox" id="refineOn">
+              <span style="flex:1;font-weight:600;font-size:12.5px">重栅格化精修 <span class="hint">实验</span></span>
+            </label>
+            <div class="hint hidden" id="mergeStatus" style="margin-top:10px"></div>
           </div>
         </div>
       </div>
@@ -942,42 +980,40 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
     </div>
 
     <div class="col">
-      <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="r2v" role="tab" aria-selected="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 14h7v7h-7z"/><path d="M14 3h7v7h-7z" opacity=".45"/><path d="M3 14h7v7H3z" opacity=".45"/></svg>
-          位图→矢量
-        </button>
-        <button class="tab" data-tab="v2r" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.6" cy="8.6" r="1.7"/><path d="M21 15.5l-4.6-4.6L6.5 21"/></svg>
-          矢量→位图
-        </button>
-        <button class="tab" data-tab="matte" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z" opacity=".45"/><path d="M9.5 14.5L6 11l2-2 3.5 3.5"/><path d="M14.5 9.5L18 13l-2 2-3.5-3.5"/><path d="M11 8.2l4.8 4.8"/></svg>
-          去背景
-        </button>
-        <button class="tab" data-tab="opt" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5.5 8.2L12 3l6.5 5.2"/><path d="M5.5 15.8L12 21l6.5-5.2"/></svg>
-          优化
-        </button>
-      </nav>
-      <button class="btn" id="run1" type="button" disabled>开始转换</button>
       <div class="stage">
         <div class="stage-head">
-          <span class="ttl">预览对比</span>
+          <div class="ttl-wrap">
+            <span class="ttl">预览与细节检视</span>
+            <span class="hint" id="hint1">等待导入图片</span>
+          </div>
           <div class="btnrow">
-            <button class="btn ghost sm" id="import1" type="button" title="导入图片：点击选择，或把图片拖到下方预览区">导入图片</button>
+            <button class="btn ghost sm" id="import1" type="button">换图</button>
             <button class="btn ghost sm hidden" id="rerun1" type="button">重新转换</button>
-            <button class="btn ghost sm" id="viewToggle1" type="button" style="display:none">只看结果</button>
             <button class="btn ghost sm" id="dl1" type="button" disabled>下载 SVG</button>
-            <button class="btn ghost sm" id="dlEps" type="button" disabled>下载 EPS</button>
-            <button class="btn ghost sm" id="dlDxf" type="button" disabled title="切割机 / 激光雕刻 / CNC 通用格式，按颜色分层">下载 DXF</button>
             <button class="btn ghost sm" id="copy1" type="button" disabled>复制源码</button>
           </div>
         </div>
+
+        <div class="inspect-bar" id="inspectBar">
+          <div class="inspect-seg" id="viewSeg" role="group" aria-label="检视模式">
+            <button type="button" data-view="side" class="on" disabled>并排对比</button>
+            <button type="button" data-view="split" disabled>拉链叠加</button>
+            <button type="button" data-view="vector" disabled>只看矢量</button>
+            <button type="button" data-view="wire" disabled title="以高对比线框与锚点圆点检视曲线顺滑度与节点密度">线框节点</button>
+          </div>
+          <div class="zoom-ctrl" aria-label="缩放控制">
+            <button type="button" id="zoomOut" disabled title="缩小">−</button>
+            <button type="button" id="zoomReset" disabled title="重置缩放与居中">100%</button>
+            <button type="button" id="zoomIn" disabled title="放大">＋</button>
+            <button type="button" id="zoomFit" disabled title="适应画布">适应</button>
+          </div>
+        </div>
+
         <div class="progress" id="prog1" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
           <div class="progress-track"><i class="progress-fill"></i></div>
           <span class="progress-label">准备中</span>
         </div>
+
         <div class="stage-body" id="stage1">
           <div class="empty">
             <div class="big">
@@ -985,25 +1021,23 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
                 <rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="M21 15l-5-5L5 21"/>
               </svg>
             </div>
-            <div>点击「导入图片」，或把图片拖到这里</div>
-            <div class="sub">PNG · JPG · WebP · GIF · BMP · 转换全程在本地完成，不产生任何网络请求</div>
-
+            <div>导入或拖入图片开始转换</div>
+            <div class="sub">转换后可直接放大 800%、拉链叠加或切换「线框节点」检查边缘毛刺与节点数量</div>
           </div>
         </div>
-        <div id="file1"></div>
         <div class="stats hidden" id="stats1"></div>
       </div>
     </div>
   </section>
 
-  <!-- ============ 矢量转位图 ============ -->
+  <!-- ============ Tab 2：矢量转位图 ============ -->
   <section class="panel" id="panel-v2r">
     <div class="col">
       <div class="card">
         <h3>输入 SVG</h3>
         <button class="drop" id="drop2" type="button">
           <div class="ico">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
             </svg>
           </div>
@@ -1058,7 +1092,7 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
             <option value="canvas">浏览器原生</option>
           </select>
         </div>
-        <div class="row">
+        <div class="row" style="margin-bottom:0">
           <label for="outSS">超采样 <span class="hint">抗锯齿</span></label>
           <select id="outSS">
             <option value="0">关闭</option>
@@ -1066,33 +1100,14 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
             <option value="4">4×</option>
           </select>
         </div>
+        <button class="btn" id="run2" type="button" disabled style="margin-top:16px">生成位图</button>
       </div>
-
     </div>
 
     <div class="col">
-      <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="r2v" role="tab" aria-selected="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 14h7v7h-7z"/><path d="M14 3h7v7h-7z" opacity=".45"/><path d="M3 14h7v7H3z" opacity=".45"/></svg>
-          位图→矢量
-        </button>
-        <button class="tab" data-tab="v2r" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.6" cy="8.6" r="1.7"/><path d="M21 15.5l-4.6-4.6L6.5 21"/></svg>
-          矢量→位图
-        </button>
-        <button class="tab" data-tab="matte" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z" opacity=".45"/><path d="M9.5 14.5L6 11l2-2 3.5 3.5"/><path d="M14.5 9.5L18 13l-2 2-3.5-3.5"/><path d="M11 8.2l4.8 4.8"/></svg>
-          去背景
-        </button>
-        <button class="tab" data-tab="opt" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5.5 8.2L12 3l6.5 5.2"/><path d="M5.5 15.8L12 21l6.5-5.2"/></svg>
-          优化
-        </button>
-      </nav>
-      <button class="btn" id="run2" type="button" disabled>生成位图</button>
       <div class="stage">
         <div class="stage-head">
-          <span class="ttl">渲染结果</span>
+          <div class="ttl-wrap"><span class="ttl">渲染结果</span></div>
           <button class="btn ghost sm" id="dl2" type="button" disabled>下载图片</button>
         </div>
         <div class="progress" id="prog2" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -1115,29 +1130,29 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
     </div>
   </section>
 
-  <!-- ============ 去背景 ============ -->
+  <!-- ============ Tab 3：去背景 ============ -->
   <section class="panel" id="panel-matte">
     <div class="col">
       <div class="card">
         <h3>输入图片</h3>
         <button class="drop" id="drop4" type="button">
           <div class="ico">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
             </svg>
           </div>
           <div class="t1">点击选择，或拖拽图片到此处</div>
           <div class="t2">PNG · JPG · WebP · GIF · BMP</div>
         </button>
-        <div class="btnrow" style="margin-top:12px">
-          <button class="btn ghost sm" id="demo4" type="button">载入示例图</button>
+        <div class="btnrow" style="margin-top:11px">
+          <button class="btn ghost xs" id="demo4" type="button">载入示例图</button>
         </div>
         <div id="file4"></div>
       </div>
 
       <div class="card">
-        <h3>背景色</h3>
-        <div class="seg" id="matteKeyMode" style="margin-bottom:14px">
+        <h3>背景色与抠图参数</h3>
+        <div class="seg" id="matteKeyMode" style="margin-bottom:12px">
           <button data-mode="auto" class="on" type="button">自动检测</button>
           <button data-mode="pick" type="button">手动指定</button>
         </div>
@@ -1146,50 +1161,21 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
           <input type="color" id="matteKey" value="#ffffff">
         </div>
         <div class="row" id="matteAutoRow">
-          <span style="flex:1;font-size:12.5px;color:var(--text-2)">检测到的背景色</span>
-          <span id="matteSwatch" style="width:34px;height:26px;border-radius:var(--r-sm);background:#fff;box-shadow:var(--clay-pressed);flex:none"></span>
+          <span style="flex:1;font-size:12.5px;color:var(--text-2)">检测背景色</span>
+          <span id="matteSwatch" style="width:32px;height:24px;border-radius:var(--r-sm);background:#fff;box-shadow:var(--clay-pressed);flex:none"></span>
           <output id="matteKeyV">—</output>
         </div>
-        <div class="hint">自动检测取图像四边多个采样点的中位数，对纯色背景准确率高</div>
+        <div class="row"><label for="mTol">颜色容差</label><input type="range" id="mTol" min="0" max="120" value="30"><output id="mTolV">30</output></div>
+        <div class="row"><label for="mSoft">边缘软度</label><input type="range" id="mSoft" min="0" max="60" value="18"><output id="mSoftV">18</output></div>
+        <div class="row"><label for="mErode">边缘收缩 <span class="hint">去白边</span></label><input type="range" id="mErode" min="0" max="3" value="1"><output id="mErodeV">1</output></div>
+        <div class="row"><label for="mFeather">羽化</label><input type="range" id="mFeather" min="0" max="4" value="1"><output id="mFeatherV">1</output></div>
+        <div class="row"><label for="mDespill">去色溢出</label><input type="range" id="mDespill" min="0" max="100" value="60"><output id="mDespillV">60</output></div>
+        <div class="row"><label for="mDespeckle">去噪强度</label><input type="range" id="mDespeckle" min="0" max="200" value="12"><output id="mDespeckleV">12</output></div>
+        <button class="toggle" id="mReset" type="button" style="margin-top:8px">恢复默认参数</button>
       </div>
 
       <div class="card">
-        <h3>抠图参数</h3>
-        <div class="row">
-          <label for="mTol">颜色容差</label>
-          <input type="range" id="mTol" min="0" max="120" value="30">
-          <output id="mTolV">30</output>
-        </div>
-        <div class="row">
-          <label for="mSoft">边缘软度</label>
-          <input type="range" id="mSoft" min="0" max="60" value="18">
-          <output id="mSoftV">18</output>
-        </div>
-        <div class="row">
-          <label for="mErode">边缘收缩 <span class="hint">去白边</span></label>
-          <input type="range" id="mErode" min="0" max="3" value="1">
-          <output id="mErodeV">1</output>
-        </div>
-        <div class="row">
-          <label for="mFeather">羽化</label>
-          <input type="range" id="mFeather" min="0" max="4" value="1">
-          <output id="mFeatherV">1</output>
-        </div>
-        <div class="row">
-          <label for="mDespill">去色溢出</label>
-          <input type="range" id="mDespill" min="0" max="100" value="60">
-          <output id="mDespillV">60</output>
-        </div>
-        <div class="row">
-          <label for="mDespeckle">去噪强度</label>
-          <input type="range" id="mDespeckle" min="0" max="200" value="12">
-          <output id="mDespeckleV">12</output>
-        </div>
-        <button class="toggle" id="mReset" type="button" style="margin-top:14px">恢复默认参数</button>
-      </div>
-
-      <div class="card">
-        <h3>输出</h3>
+        <h3>输出设置</h3>
         <div class="row">
           <label for="mFormat">格式</label>
           <select id="mFormat">
@@ -1211,34 +1197,14 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
           <label for="mBgColor">底色</label>
           <input type="color" id="mBgColor" value="#ffffff">
         </div>
-        <div class="hint" style="margin-top:2px">透明底建议选 PNG 或 WebP；JPG 不支持透明</div>
+        <button class="btn" id="run4" type="button" disabled style="margin-top:14px">开始去背景</button>
       </div>
-
     </div>
 
     <div class="col">
-      <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="r2v" role="tab" aria-selected="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 14h7v7h-7z"/><path d="M14 3h7v7h-7z" opacity=".45"/><path d="M3 14h7v7H3z" opacity=".45"/></svg>
-          位图→矢量
-        </button>
-        <button class="tab" data-tab="v2r" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.6" cy="8.6" r="1.7"/><path d="M21 15.5l-4.6-4.6L6.5 21"/></svg>
-          矢量→位图
-        </button>
-        <button class="tab" data-tab="matte" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z" opacity=".45"/><path d="M9.5 14.5L6 11l2-2 3.5 3.5"/><path d="M14.5 9.5L18 13l-2 2-3.5-3.5"/><path d="M11 8.2l4.8 4.8"/></svg>
-          去背景
-        </button>
-        <button class="tab" data-tab="opt" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5.5 8.2L12 3l6.5 5.2"/><path d="M5.5 15.8L12 21l6.5-5.2"/></svg>
-          优化
-        </button>
-      </nav>
-      <button class="btn" id="run4" type="button" disabled>开始去背景</button>
       <div class="stage">
         <div class="stage-head">
-          <span class="ttl">抠图结果</span>
+          <div class="ttl-wrap"><span class="ttl">抠图结果</span></div>
           <div class="btnrow">
             <button class="btn ghost sm" id="viewToggle4" type="button" style="display:none">只看结果</button>
             <button class="btn ghost sm" id="dl4" type="button" disabled>下载图片</button>
@@ -1264,14 +1230,14 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
     </div>
   </section>
 
-  <!-- ============ 优化压缩 ============ -->
+  <!-- ============ Tab 4：优化压缩 ============ -->
   <section class="panel" id="panel-opt">
     <div class="col">
       <div class="card">
         <h3>输入 SVG</h3>
         <button class="drop" id="drop3" type="button">
           <div class="ico">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
             </svg>
           </div>
@@ -1288,128 +1254,73 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
           <span class="caret">›</span>
         </button>
         <div class="card-body" id="foldPostBody3">
-          <div class="row" style="margin:0">
-            <label for="mergeOn3" style="cursor:pointer;font-weight:600;color:var(--text)">同色路径合并</label>
-            <span class="tip anchor-right" tabindex="0" aria-label="同色路径合并说明">
-              ?
-              <span class="tip-pop" role="tooltip">把填充色相同的闭合路径做<b>几何布尔并集</b>合并为单一路径（几何级合并，非 SVGO 的字符串拼接）。开放线条、描边轮廓、渐变／图案填充、遮罩内对象、位图均不参与。</span>
-            </span>
+          <label class="row" style="cursor:pointer">
             <input type="checkbox" id="mergeOn3" checked>
-          </div>
-          <div class="row" id="mergeTolRow3" style="margin-top:12px;margin-bottom:0">
+            <span style="flex:1;font-weight:600;font-size:12.5px">同色路径合并</span>
+          </label>
+          <div class="row" id="mergeTolRow3">
             <label for="mergeTol3">锚点简化容差 <span class="hint">px</span></label>
             <input type="range" id="mergeTol3" min="1" max="200" value="50">
             <output id="mergeTolV3">0.50</output>
           </div>
-
-          <div class="row" style="margin-top:16px;margin-bottom:0">
-            <label for="fragOn3" style="cursor:pointer;font-weight:600;color:var(--text)">碎块清理</label>
-            <span class="tip anchor-right" tabindex="0" aria-label="碎块清理说明">
-              ?
-              <span class="tip-pop" role="tooltip">删除面积小于阈值的孤立碎块。阈值单位为像素面积，建议 4–10；设得过大可能误删细小但真实的元素。</span>
-            </span>
+          <label class="row" style="cursor:pointer">
             <input type="checkbox" id="fragOn3" checked>
-          </div>
-          <div class="row" id="fragRow3" style="margin-top:12px;margin-bottom:0">
+            <span style="flex:1;font-weight:600;font-size:12.5px">碎块清理</span>
+          </label>
+          <div class="row" id="fragRow3">
             <label for="fragTol3">面积阈值 <span class="hint">px²</span></label>
             <input type="range" id="fragTol3" min="1" max="60" value="6">
             <output id="fragTolV3">6</output>
           </div>
-
-          <div class="row" style="margin-top:16px;margin-bottom:0">
+          <div class="row" style="margin-bottom:0">
             <label for="smoothEdge3">边缘平滑</label>
-            <span class="tip anchor-right" tabindex="0" aria-label="边缘平滑说明">
-              ?
-              <span class="tip-pop" role="tooltip"><b>轻度</b>：近直线曲线段转直 + 折线去抖（零变形）。<br><b>标准</b>：重采样简化 + <b>全曲线拟合</b>，锯齿显著减少，细节与直角保留。<br><b>强化</b>：同标准，曲线更饱满。<br>硬边保护。容差建议 0.5 以上（需大于抖动峰峰值）。</span>
-            </span>
             <input type="range" id="smoothEdge3" min="0" max="3" value="1">
             <output id="smoothEdgeV3">轻度</output>
           </div>
-
-          <div class="hint hidden" id="mergeStatus3" style="margin-top:12px"></div>
+          <div class="hint hidden" id="mergeStatus3" style="margin-top:10px"></div>
         </div>
       </div>
 
-      <div class="card collapsible" id="foldOpt">
-        <button class="card-head" type="button" aria-expanded="false" aria-controls="foldOptBody">
+      <div class="card collapsible open" id="foldOpt">
+        <button class="card-head" type="button" aria-expanded="true" aria-controls="foldOptBody">
           <h3>优化选项</h3>
           <span class="card-sum" id="sumOpt"></span>
           <span class="caret">›</span>
         </button>
         <div class="card-body" id="foldOptBody">
-        <label class="row" style="cursor:pointer">
-          <input type="checkbox" id="optSvgo" checked>
-          <span style="flex:1;font-weight:600">启用 SVGO 完整优化</span>
-        </label>
-        <div class="hint" style="margin:-4px 0 14px">SVGO 提供路径数据精简、形状转换、样式合并等 30+ 优化插件</div>
-        <label class="row" style="cursor:pointer">
-          <input type="checkbox" id="optMeta" checked>
-          <span style="flex:1;font-weight:600">移除元数据与注释</span>
-        </label>
-        <label class="row" style="cursor:pointer">
-          <input type="checkbox" id="optEmpty" checked>
-          <span style="flex:1;font-weight:600">删除空容器</span>
-        </label>
-        <div class="row">
-          <label for="optPrec">坐标精度</label>
-          <input type="range" id="optPrec" min="0" max="6" value="2">
-          <output id="optPrecV">2</output>
-        </div>
-        <label class="row" style="cursor:pointer">
-          <input type="checkbox" id="optGzip">
-          <span style="flex:1;font-weight:600">同时输出 SVGZ（gzip）</span>
-        </label>
-        </div>
-      </div>
-
-      <div class="card collapsible" id="foldEps3">
-        <button class="card-head" type="button" aria-expanded="false" aria-controls="foldEps3Body">
-          <h3>CMYK EPS</h3>
-          <span class="card-sum" id="sumEps3"></span>
-          <span class="caret">›</span>
-        </button>
-        <div class="card-body" id="foldEps3Body">
-          <div class="row" style="margin:0">
-            <label for="epsTransparent3" style="cursor:pointer;font-weight:600;color:var(--text)">导出时使用透明底</label>
-            <span class="tip anchor-right" tabindex="0" aria-label="CMYK EPS 说明">
-              ?
-              <span class="tip-pop" role="tooltip">「下载 EPS」输出印刷用 CMYK 文件；透明底不铺白底矩形，背景即纸张／下承印物，不勾选则输出白底。</span>
-            </span>
-            <input type="checkbox" id="epsTransparent3" checked>
+          <label class="row" style="cursor:pointer">
+            <input type="checkbox" id="optSvgo" checked>
+            <span style="flex:1;font-weight:600;font-size:12.5px">启用 SVGO 完整优化</span>
+          </label>
+          <label class="row" style="cursor:pointer">
+            <input type="checkbox" id="optMeta" checked>
+            <span style="flex:1;font-weight:600;font-size:12.5px">移除元数据与注释</span>
+          </label>
+          <label class="row" style="cursor:pointer">
+            <input type="checkbox" id="optEmpty" checked>
+            <span style="flex:1;font-weight:600;font-size:12.5px">删除空容器</span>
+          </label>
+          <div class="row">
+            <label for="optPrec">坐标精度</label>
+            <input type="range" id="optPrec" min="0" max="6" value="2">
+            <output id="optPrecV">2</output>
           </div>
-          <div class="hint hidden" id="epsStatus3" style="margin-top:10px"></div>
+          <label class="row" style="cursor:pointer;margin-bottom:0">
+            <input type="checkbox" id="optGzip">
+            <span style="flex:1;font-weight:600;font-size:12.5px">同时输出 SVGZ（gzip）</span>
+          </label>
+          <button class="btn" id="run3" type="button" disabled style="margin-top:16px">开始优化</button>
         </div>
       </div>
-
     </div>
 
     <div class="col">
-      <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="r2v" role="tab" aria-selected="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 14h7v7h-7z"/><path d="M14 3h7v7h-7z" opacity=".45"/><path d="M3 14h7v7H3z" opacity=".45"/></svg>
-          位图→矢量
-        </button>
-        <button class="tab" data-tab="v2r" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.6" cy="8.6" r="1.7"/><path d="M21 15.5l-4.6-4.6L6.5 21"/></svg>
-          矢量→位图
-        </button>
-        <button class="tab" data-tab="matte" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z" opacity=".45"/><path d="M9.5 14.5L6 11l2-2 3.5 3.5"/><path d="M14.5 9.5L18 13l-2 2-3.5-3.5"/><path d="M11 8.2l4.8 4.8"/></svg>
-          去背景
-        </button>
-        <button class="tab" data-tab="opt" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5.5 8.2L12 3l6.5 5.2"/><path d="M5.5 15.8L12 21l6.5-5.2"/></svg>
-          优化
-        </button>
-      </nav>
-      <button class="btn" id="run3" type="button" disabled>开始优化</button>
       <div class="stage">
         <div class="stage-head">
-          <span class="ttl">优化结果</span>
+          <div class="ttl-wrap"><span class="ttl">优化结果</span></div>
           <div class="btnrow">
             <button class="btn ghost sm" id="dl3" type="button" disabled>下载 SVG</button>
             <button class="btn ghost sm" id="dl3z" type="button" disabled>下载 SVGZ</button>
-            <button class="btn ghost sm" id="dlEps3" type="button" disabled>下载 EPS</button>
           </div>
         </div>
         <div class="progress" id="prog3" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -1434,9 +1345,6 @@ input[type=checkbox]{width:20px;height:20px;flex:none;cursor:pointer;accent-colo
 
 </div>
 <script>
-/* 页面级看门狗：模块脚本（app.js 及依赖）在弱网下加载慢或失败时，
-   给出明确反馈而不是让状态栏静默停在「引擎加载中…」。
-   app.js 成功执行后会置 window.__vkBooted = true，看门狗随即失效。 */
 window.__vkBooted = false;
 (function () {
   var el = function () { return document.getElementById('engineText'); };

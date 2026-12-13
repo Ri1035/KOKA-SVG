@@ -20,7 +20,10 @@ if (fs.existsSync(dist)) {
    - perceptual.js 是**测量/回归用模块**，生产管线不引用，不打进线上包
    - subpx / bezierfit / subpixel / colorfit 是**未接入生产的原型模块**，
      分别被彼此引用或独立存在，但 app.js 均未引用 → 同样不进线上包 */
-const DEV_ONLY = new Set(['perceptual.js', 'subpx.js', 'bezierfit.js', 'subpixel.js', 'colorfit.js']);
+const DEV_ONLY = new Set([
+  'perceptual.js', 'subpx.js', 'bezierfit.js', 'subpixel.js', 'colorfit.js',
+  'eps-export.js', 'dxf-export.js', 'cmyk.js'
+]);
 const files = ['index.html', 'README.md'];
 for (const f of fs.readdirSync(root)) {
   if (f.endsWith('.js') && !f.startsWith('_') && !DEV_ONLY.has(f)) files.push(f);

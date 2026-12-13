@@ -1,6 +1,6 @@
 # VectorKit
 
-> 纯前端矢量转换器：位图 ⇄ 矢量、SVG 优化压缩、CMYK EPS 导出，全部在浏览器本地完成，不上传服务器。
+> 纯前端矢量转换工作台：位图 ⇄ 矢量、纯色去背景、SVG 优化压缩，全部在浏览器本地完成，不上传服务器。
 
 ![JavaScript](https://img.shields.io/badge/-JavaScript-f7df1e?logo=javascript&logoColor=black)
 ![SVG](https://img.shields.io/badge/-SVG-ffb13b?logo=svg&logoColor=white)
@@ -9,22 +9,18 @@
 
 ## ✨ 项目简介
 
-VectorKit 是一个完全在浏览器本地运行的矢量图形转换工具，文件解析、描摹、压缩均不产生任何网络请求。内置 **VTracer / Potrace / ImageTracer 三描摹引擎**，支持位图转矢量、矢量转位图、SVG 优化压缩与去背景；可导出面向印刷的 CMYK EPS 与面向切割的 DXF；提供「描摹分辨率」等质量档位与边缘/色块后处理，优化输出对 CorelDRAW X4 等老软件做了兼容处理。
+VectorKit 是一个完全在浏览器本地运行的矢量图形转换工作台，文件解析、描摹、压缩均不产生任何网络请求。内置 **VTracer / Potrace / ImageTracer 三描摹引擎**，支持位图转标准 SVG、矢量转位图、纯色去背景与 SVG 优化压缩；内置「并排 / 拉链叠加 / 线框节点 / 800% 缩放」检视舞台，直接核对曲线顺滑度与节点密度。
 
 ## 🚀 特性亮点
 
 | 维度 | 说明 |
 | --- | --- |
-| 位图 → 矢量 | PNG / JPG / WebP / GIF / BMP 输入，VTracer 彩色描摹 + Potrace 黑白 / 海报化 + ImageTracer 高细节对照，参数可微调 |
-| 图像预处理 / 矢量后处理 | 降采样、去噪、保边平滑、颜色量化；碎块清理、边缘平滑、同色路径合并 |
-| 参数模板 | VTracer 6 套（Logo / 照片 / 线稿 / 海报扁平 / 像素画 / vmde 最高保真）+ Potrace 3 套 + ImageTracer 4 套，一键套用 |
-| CMYK EPS 导出 | 印刷四色 EPS，支持透明底 |
-| DXF 导出 | AutoCAD R12 POLYLINE，面向切割 / CNC 流程 |
-| 质量档位 | 「描摹分辨率」关闭 / 自动 / ×2 / ×3（含 8M 像素安全预算） |
-| 重栅格化精修 | 实验：按与原图的像素误差做局部坐标下降（默认关闭，fail-safe 回滚） |
-| 矢量 → 位图 | SVG 转 PNG / WebP / JPEG，1×–4× 倍率可调 |
-| SVG 优化压缩 | 移除元数据、坐标精度压缩、可选 SVGZ |
-| 一键去背景 | 纯色背景一键去除 |
+| 位图 → 矢量 | PNG / JPG / WebP / GIF / BMP 输入，6 套风格一键套用，聚焦扁平 Logo/文字与卡通插画 |
+| 矢量细节检视 | 并排同步缩放、拉链叠加对比、线框+锚点模式（50%–800% 缩放平移） |
+| 图像预处理 / 矢量后处理 | 降采样、预算内 ×2 上采样、去噪、平滑、近似色归并、碎块清理、同色路径布尔并集 |
+| 矢量 → 位图 | SVG 转 PNG / WebP / JPEG，1×–8× 倍率可调（resvg 高精度抗锯齿） |
+| SVG 优化压缩 | SVGO 深度压缩、移除元数据、坐标精度控制、可选 SVGZ |
+| 一键去背景 | 纯色背景自动检测、软边与去色溢出 |
 
 ## 📖 快速开始
 
@@ -66,8 +62,9 @@ npm run dev
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/DESIGN.md](./docs/DESIGN.md) | 界面视觉规范（UI 唯一事实来源） |
-| [docs/PLAN_REVIEW_2026-10-13.md](./docs/PLAN_REVIEW_2026-10-13.md) | ★ **计划审查报告**：指标体系、计划状态总表、后续唯一待办清单 |
+| [docs/DESIGN.md](./docs/DESIGN.md) | 界面视觉规范（Claymorphism 粘土型态，UI 唯一事实来源） |
+| [docs/PLAN_ROADMAP_V9.md](./docs/PLAN_ROADMAP_V9.md) | ★ **v9 演进总纲**：UI 精简 + 自研亚像素/L1 引擎重构路线图 |
+| [docs/PLAN_REVIEW_2026-10-13.md](./docs/PLAN_REVIEW_2026-10-13.md) | 历史计划审查报告：指标体系、负面清单纪律 |
 | [docs/NEGATIVE_RESULTS.md](./docs/NEGATIVE_RESULTS.md) | ★ **负面结果清单**：已证伪/不要重复的路径与重测条件 |
 | [docs/PLAN_HANDOVER_2026-11-07.md](./docs/PLAN_HANDOVER_2026-11-07.md) | 交接实验落地计划：几何后处理证伪结论、阶段与进度 |
 | [docs/PLAN_HIGH_FIDELITY.md](./docs/PLAN_HIGH_FIDELITY.md) | 高清矢量化专项计划与执行进度 |
@@ -81,6 +78,7 @@ npm run dev
 
 | 日期 | 修改内容 |
 | --- | --- |
+| 2026-12-13 | v8.9：UI 精简重构（移除 CorelDRAW X4 / EPS / DXF，唯一全局导航，新增拉链叠加/线框节点/800% 缩放检视）+ `PLAN_ROADMAP_V9.md` |
 | 2026-11-07 | v8.4：质量回归诊断与改进计划（碎块/白边/丢失/色块未合并的根因 + Phase 1–3） |
 | 2026-11-07 | v8.3：VM 机制对照 + 四页全链路 Bug 审查；修复空 SVG 被当作有效文件 |
 | 2026-11-07 | v8.2：模板修正——去噪 10→8（细节）、faithful 对齐 detail 档、新增「易编辑（叠加）」stacked 模板 |

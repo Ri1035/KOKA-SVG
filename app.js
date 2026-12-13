@@ -1,15 +1,27 @@
 /* KOKA-VectorKit —— 纯前端矢量转换器
  * 引擎在主线程按需加载（见下方「引擎（懒加载）」章节） */
 
-import { toLegacySvg, restoreBackgroundColor, restoreProtectedColors } from './svg-compat.js';
+import { restoreBackgroundColor, restoreProtectedColors } from './svg-compat.js';
 import { removeSolidBackground, detectBackgroundColor, flattenOnto, opaqueRatio } from './matte.js';
-import { svgToCmykEps } from './eps-export.js';
 import { mergeSameColorPaths, restoreLostDetails, snapAdjacentBoundaries, unifyEqualRadiiInSvg } from './merge-paths.js';
 import { snapFillColors, dropBackgroundLayer, addStrokeCompensation } from './svg-enhance.js';
 import { preprocess, countColors } from './preprocess.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+function showNotice(msg, kind = 'err') {
+  const bar = $('#noticeBar');
+  const txt = $('#noticeMsg');
+  if (!bar || !txt) { console.warn(msg); return; }
+  txt.textContent = String(msg || '');
+  bar.classList.remove('hidden', 'err', 'info');
+  if (kind === 'err' || kind === 'info') bar.classList.add(kind);
+}
+function hideNotice() {
+  const bar = $('#noticeBar');
+  if (bar) bar.classList.add('hidden');
+}
 
 /* 上传时的解码上限：留出足够余量供「转换尺寸上限」做降采样 */
 const MAX_SIDE = 2400;
@@ -484,6 +496,7 @@ $$('.tab').forEach(tab => {
       t.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     $$('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + target));
+    syncFoldHeights();
     try { S1.lastKey = ''; } catch (e) { /* 尚未初始化 */ }
     /* 按需预加载：切到对应页面时后台开始下载引擎，用户操作时已就绪 */
     if (target === 'v2r') loadEngine('resvg').catch(() => {});
@@ -536,36 +549,36 @@ function wireDevPanel() {
   setOpen(false);
 }
 
-/* ---------- 输出相关折叠卡片的摘要 ---------- */
+/* ---------- 折叠区摘要 ---------- */
+
+function updateAdvSummary() {
+  const sum = $('#sumAdv');
+  if (!sum) return;
+  const eng = ENGINE_LABEL[S1.engine] || S1.engine;
+  const resEl = $('#preRes');
+  const resMap = { '0': '1×', auto: '自动×2', '2': '×2', '3': '×3' };
+  const resTxt = resEl ? (resMap[resEl.value] || resEl.value) : '自动×2';
+  const svgo = $('#svgoOn') && $('#svgoOn').checked ? 'SVGO 开' : 'SVGO 关';
+  sum.textContent = `${eng} · ${resTxt} · ${svgo}`;
+}
 
 function updateOutputSummaries() {
-  const svgoOn = $('#svgoOn');
-  const eps1 = $('#epsTransparent');
-  if (svgoOn && eps1) {
-    const legacy = $('#exportMode').value === 'legacy';
-    const out = $('#sumOut');
-    if (out) out.textContent = (svgoOn.checked ? 'SVGO 开' : 'SVGO 关')
-      + ' · ' + (legacy ? '老软件兼容' : '标准 SVG')
-      + ' · ' + (eps1.checked ? '透明底' : '白底');
-  }
-  const eps3 = $('#epsTransparent3');
-  if (eps3) $('#sumEps3').textContent = eps3.checked ? '透明底' : '白底';
   const optSvgo = $('#optSvgo');
   if (optSvgo) {
     const prec = $('#optPrec');
     $('#sumOpt').textContent = (optSvgo.checked ? 'SVGO 开' : '本地优化')
       + ' · 精度 ' + (prec ? prec.value : '2');
   }
+  updateAdvSummary();
 }
 
-['#svgoOn', '#exportMode', '#epsTransparent', '#epsTransparent3', '#optSvgo', '#optPrec']
+['#svgoOn', '#preRes', '#optSvgo', '#optPrec']
   .forEach(sel => {
     const el = $(sel);
     if (el) el.addEventListener('change', updateOutputSummaries);
   });
 const precEl = $('#optPrec');
 if (precEl) precEl.addEventListener('input', updateOutputSummaries);
-updateOutputSummaries();
 
 /* ---------- 图像预处理设置 ============================ */
 
@@ -666,7 +679,10 @@ function wireFold(rootId, defaultOpen = false, group = null) {
           if (other !== root && other.classList.contains('open') && other._apply) other._apply(false);
         });
       }
-      const setH = () => { body.style.maxHeight = (body.scrollHeight + 40) + 'px'; };
+      const setH = () => {
+        const h = body.scrollHeight;
+        body.style.maxHeight = h > 0 ? (h + 40) + 'px' : '1800px';
+      };
       setH();
       // 字体/图标加载完成后内容实际高度会变，二次校准避免底部被裁
       setTimeout(setH, 300);
@@ -688,7 +704,10 @@ function wireFold(rootId, defaultOpen = false, group = null) {
 
   // 内容高度变化时（如切换引擎导致预设数量变化），同步展开态高度
   root._syncHeight = () => {
-    if (root.classList.contains('open')) body.style.maxHeight = (body.scrollHeight + 40) + 'px';
+    if (root.classList.contains('open')) {
+      const h = body.scrollHeight;
+      body.style.maxHeight = h > 0 ? (h + 40) + 'px' : '1800px';
+    }
   };
 }
 
@@ -776,10 +795,11 @@ const ADV = {
 };
 
 const S1 = {
-  imageData: null, file: null, srcUrl: '', outUrl: '',
-  engine: 'vtracer', preset: 'logo',
+  imageData: null, file: null, srcUrl: '', outUrl: '', svgUrl: '', wireUrl: '',
+  engine: 'vtracer', preset: 'logo', template: 'daily',
   svg: '', outBlob: null, outName: '', w: 0, h: 0,
-  lastKey: '', lastResult: null, singleView: false
+  lastKey: '', lastResult: null,
+  viewMode: 'side', zoom: 1, panX: 0, panY: 0, splitPos: 0.5
 };
 
 function renderPresets() {
@@ -901,29 +921,272 @@ async function loadRaster(file) {
   return { imageData: ctx.getImageData(0, 0, w, h), w, h };
 }
 
-function renderStage1() {
-  const stage = $('#stage1');
-  stage.innerHTML = `
-    <div class="pane" data-pane="src">
-      <div class="pane-head"><span>原图</span><span class="hint"></span></div>
-      <div class="canvas-wrap"><img id="imgSrc" alt="原图"></div>
-    </div>
-    <div class="pane" data-pane="out">
-      <div class="pane-head"><span>矢量化结果</span><span class="hint" id="hint1">等待转换</span></div>
-      <div class="canvas-wrap" id="wrap1">
-        ${emptyState('', '点击「开始转换」', '')}
-      </div>
-    </div>`;
-  $('#imgSrc').src = S1.srcUrl;
-  applySingleView();
+/** 从 SVG 路径 d 中抽取锚点坐标（用于线框节点检视） */
+function extractPathAnchors(d, out, cap = 6000) {
+  const re = /[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g;
+  const toks = d.match(re) || [];
+  let i = 0, cmd = '', cx = 0, cy = 0, sx = 0, sy = 0;
+  const num = () => parseFloat(toks[i++]);
+  const hasNum = () => i < toks.length && !/^[A-Za-z]$/.test(toks[i]);
+  const push = (x, y) => {
+    if (isFinite(x) && isFinite(y) && out.length < cap) out.push([x, y]);
+  };
+  while (i < toks.length && out.length < cap) {
+    if (/^[A-Za-z]$/.test(toks[i])) {
+      cmd = toks[i++];
+      if (cmd === 'Z' || cmd === 'z') { cx = sx; cy = sy; continue; }
+    }
+    if (!cmd) { i++; continue; }
+    const rel = cmd === cmd.toLowerCase();
+    const C = cmd.toUpperCase();
+    if (C === 'M') {
+      let x = num(), y = num();
+      if (rel) { x += cx; y += cy; }
+      cx = sx = x; cy = sy = y;
+      push(cx, cy);
+      while (hasNum()) {
+        let lx = num(), ly = num();
+        if (rel) { lx += cx; ly += cy; }
+        cx = lx; cy = ly;
+        push(cx, cy);
+      }
+      cmd = rel ? 'l' : 'L';
+    } else if (C === 'L') {
+      while (hasNum()) {
+        let x = num(), y = num();
+        if (rel) { x += cx; y += cy; }
+        cx = x; cy = y;
+        push(cx, cy);
+      }
+    } else if (C === 'H') {
+      while (hasNum()) {
+        let x = num();
+        cx = rel ? cx + x : x;
+        push(cx, cy);
+      }
+    } else if (C === 'V') {
+      while (hasNum()) {
+        let y = num();
+        cy = rel ? cy + y : y;
+        push(cx, cy);
+      }
+    } else if (C === 'C') {
+      while (hasNum()) {
+        num(); num(); num(); num();
+        let x = num(), y = num();
+        if (rel) { x += cx; y += cy; }
+        cx = x; cy = y;
+        push(cx, cy);
+      }
+    } else if (C === 'S' || C === 'Q') {
+      while (hasNum()) {
+        num(); num();
+        let x = num(), y = num();
+        if (rel) { x += cx; y += cy; }
+        cx = x; cy = y;
+        push(cx, cy);
+      }
+    } else if (C === 'T') {
+      while (hasNum()) {
+        let x = num(), y = num();
+        if (rel) { x += cx; y += cy; }
+        cx = x; cy = y;
+        push(cx, cy);
+      }
+    } else if (C === 'A') {
+      while (hasNum()) {
+        num(); num(); num(); num(); num();
+        let x = num(), y = num();
+        if (rel) { x += cx; y += cy; }
+        cx = x; cy = y;
+        push(cx, cy);
+      }
+    } else {
+      i++;
+    }
+  }
 }
 
-function applySingleView() {
+/** 生成「线框 + 锚点」SVG 字符串，用于检视曲线顺滑度与节点密度 */
+function buildWireframeSvg(svgText) {
+  try {
+    const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+    if (doc.querySelector('parsererror')) return svgText;
+    doc.querySelectorAll('script').forEach(el => el.remove());
+    const root = doc.documentElement;
+    if (!root.getAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    if (!root.getAttribute('viewBox') && S1.w && S1.h) {
+      root.setAttribute('viewBox', `0 0 ${S1.w} ${S1.h}`);
+    }
+    const anchors = [];
+    doc.querySelectorAll('path,rect,circle,ellipse,polygon,polyline,line').forEach(el => {
+      el.setAttribute('fill', 'rgba(139, 111, 240, 0.06)');
+      el.setAttribute('stroke', '#6D28D9');
+      el.setAttribute('stroke-width', '1.15');
+      el.setAttribute('vector-effect', 'non-scaling-stroke');
+      el.setAttribute('stroke-linejoin', 'round');
+      if (el.tagName.toLowerCase() === 'path') {
+        extractPathAnchors(el.getAttribute('d') || '', anchors, 6000);
+      }
+    });
+    if (anchors.length) {
+      const dotPath = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+      const cmds = anchors.map(([x, y]) => `M${Math.round(x * 100) / 100} ${Math.round(y * 100) / 100}h0.001`).join('');
+      dotPath.setAttribute('d', cmds);
+      dotPath.setAttribute('fill', 'none');
+      dotPath.setAttribute('stroke', '#EC4899');
+      dotPath.setAttribute('stroke-width', '4.2');
+      dotPath.setAttribute('stroke-linecap', 'round');
+      dotPath.setAttribute('vector-effect', 'non-scaling-stroke');
+      root.appendChild(dotPath);
+    }
+    return new XMLSerializer().serializeToString(root);
+  } catch {
+    return svgText;
+  }
+}
+
+function updateInspectControls() {
+  const hasSrc = !!S1.imageData;
+  const hasSvg = !!S1.svgUrl;
+  $$('#viewSeg button').forEach(b => {
+    const v = b.dataset.view;
+    b.disabled = v === 'side' ? !hasSrc : !hasSvg;
+    b.classList.toggle('on', v === S1.viewMode);
+  });
+  ['#zoomOut', '#zoomReset', '#zoomIn', '#zoomFit'].forEach(sel => {
+    const el = $(sel);
+    if (el) el.disabled = !hasSrc;
+  });
+  const zr = $('#zoomReset');
+  if (zr) zr.textContent = Math.round(S1.zoom * 100) + '%';
+}
+
+function computeBaseDisplaySize(box) {
+  const cw = Math.max(120, (box ? box.clientWidth : 460) - 24);
+  const ch = Math.max(160, (box ? box.clientHeight : 420) - 24);
+  const sw = S1.w || 400, sh = S1.h || 400;
+  const scale = Math.min(cw / sw, ch / sh);
+  return { w: Math.max(1, sw * scale), h: Math.max(1, sh * scale) };
+}
+
+function applyViewportTransform() {
   const stage = $('#stage1');
-  if (!stage.querySelector('[data-pane]')) return;
-  stage.querySelector('[data-pane="src"]').style.display = S1.singleView ? 'none' : '';
-  $('#viewToggle1').style.display = '';
-  $('#viewToggle1').textContent = S1.singleView ? '查看原图' : '只看结果';
+  if (!stage) return;
+  const box = stage.querySelector('.canvas-wrap.zoomable, .split-box');
+  if (!box) return;
+  const base = computeBaseDisplaySize(box);
+  const dw = (base.w * S1.zoom).toFixed(2) + 'px';
+  const dh = (base.h * S1.zoom).toFixed(2) + 'px';
+  stage.querySelectorAll('.vp-layer').forEach(layer => {
+    layer.style.transform = `translate(${S1.panX.toFixed(1)}px, ${S1.panY.toFixed(1)}px)`;
+    const img = layer.querySelector('img');
+    if (img) {
+      img.style.width = dw;
+      img.style.height = dh;
+      if (img.dataset.raster === '1') img.classList.toggle('pixelated', S1.zoom >= 2);
+    }
+  });
+  const zr = $('#zoomReset');
+  if (zr) zr.textContent = Math.round(S1.zoom * 100) + '%';
+}
+
+function wirePanZoom(container) {
+  if (!container) return;
+  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  container.addEventListener('pointerdown', e => {
+    if (e.target.closest('.split-divider')) return;
+    dragging = true;
+    sx = e.clientX; sy = e.clientY;
+    ox = S1.panX; oy = S1.panY;
+    container.classList.add('grabbing');
+    container.setPointerCapture && container.setPointerCapture(e.pointerId);
+  });
+  container.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    S1.panX = ox + (e.clientX - sx);
+    S1.panY = oy + (e.clientY - sy);
+    applyViewportTransform();
+  });
+  const stop = () => { dragging = false; container.classList.remove('grabbing'); };
+  container.addEventListener('pointerup', stop);
+  container.addEventListener('pointercancel', stop);
+  container.addEventListener('wheel', e => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    S1.zoom = Math.max(0.5, Math.min(8, S1.zoom * factor));
+    applyViewportTransform();
+  }, { passive: false });
+}
+
+function renderStage1() {
+  const stage = $('#stage1');
+  if (!S1.imageData) return;
+  if (!S1.svgUrl && S1.viewMode !== 'side') S1.viewMode = 'side';
+
+  if (S1.viewMode === 'split' && S1.svgUrl) {
+    const pct = (S1.splitPos * 100).toFixed(2);
+    stage.innerHTML = `
+      <div class="split-box" id="splitBox">
+        <div class="vp-layer"><img src="${S1.svgUrl}" alt="矢量结果"></div>
+        <div class="split-clip" id="splitClip" style="clip-path:inset(0 ${(100 - parseFloat(pct)).toFixed(2)}% 0 0)">
+          <div class="vp-layer"><img src="${S1.srcUrl}" alt="原图" data-raster="1"></div>
+        </div>
+        <span class="split-badge left">原图位图</span>
+        <span class="split-badge right">矢量 SVG</span>
+        <div class="split-divider" id="splitDiv" style="left:${pct}%"><div class="split-knob">⇄</div></div>
+      </div>`;
+    const box = $('#splitBox');
+    wirePanZoom(box);
+    const div = $('#splitDiv');
+    const clip = $('#splitClip');
+    let sliding = false;
+    div.addEventListener('pointerdown', e => {
+      e.stopPropagation();
+      sliding = true;
+      div.setPointerCapture && div.setPointerCapture(e.pointerId);
+    });
+    div.addEventListener('pointermove', e => {
+      if (!sliding) return;
+      const r = box.getBoundingClientRect();
+      S1.splitPos = Math.max(0.03, Math.min(0.97, (e.clientX - r.left) / Math.max(1, r.width)));
+      const p = (S1.splitPos * 100).toFixed(2);
+      div.style.left = p + '%';
+      clip.style.clipPath = `inset(0 ${(100 - parseFloat(p)).toFixed(2)}% 0 0)`;
+    });
+    div.addEventListener('pointerup', () => { sliding = false; });
+    div.addEventListener('pointercancel', () => { sliding = false; });
+  } else if (S1.viewMode === 'vector' && S1.svgUrl) {
+    stage.innerHTML = `
+      <div class="pane">
+        <div class="pane-head"><span>矢量结果（SVG）</span><span class="hint">${S1.w} × ${S1.h}</span></div>
+        <div class="canvas-wrap zoomable"><div class="vp-layer"><img src="${S1.svgUrl}" alt="矢量结果"></div></div>
+      </div>`;
+    wirePanZoom(stage.querySelector('.canvas-wrap.zoomable'));
+  } else if (S1.viewMode === 'wire' && S1.wireUrl) {
+    stage.innerHTML = `
+      <div class="pane">
+        <div class="pane-head"><span>线框与锚点检视（粉点为锚点）</span><span class="hint">可滚轮放大至 800% 细看节点</span></div>
+        <div class="canvas-wrap zoomable"><div class="vp-layer"><img src="${S1.wireUrl}" alt="线框与锚点"></div></div>
+      </div>`;
+    wirePanZoom(stage.querySelector('.canvas-wrap.zoomable'));
+  } else {
+    const outPane = S1.svgUrl
+      ? `<div class="canvas-wrap zoomable"><div class="vp-layer"><img src="${S1.svgUrl}" alt="矢量化结果"></div></div>`
+      : `<div class="canvas-wrap" id="wrap1">${emptyState('', '点击「开始转换」', '支持放大、拉链叠加与线框节点检视')}</div>`;
+    stage.innerHTML = `
+      <div class="pane" data-pane="src">
+        <div class="pane-head"><span>原图</span><span class="hint">${S1.w} × ${S1.h}</span></div>
+        <div class="canvas-wrap zoomable"><div class="vp-layer"><img id="imgSrc" src="${S1.srcUrl}" alt="原图" data-raster="1"></div></div>
+      </div>
+      <div class="pane" data-pane="out">
+        <div class="pane-head"><span>矢量化结果</span><span class="hint" id="outPaneHint">${S1.svgUrl ? '可拖拽平移 / 滚轮缩放' : '等待转换'}</span></div>
+        ${outPane}
+      </div>`;
+    stage.querySelectorAll('.canvas-wrap.zoomable').forEach(wirePanZoom);
+  }
+  updateInspectControls();
+  requestAnimationFrame(applyViewportTransform);
 }
 
 function showVectorResult(svgText, ms, key) {
@@ -932,13 +1195,12 @@ function showVectorResult(svgText, ms, key) {
   const nodes = (svgText.match(/[MmLlCcSsQqTtAaZz]/g) || []).length;
 
   S1.svgUrl = makeUrl(S1.svgUrl, svgText, 'image/svg+xml');
+  S1.wireUrl = makeUrl(S1.wireUrl, buildWireframeSvg(svgText), 'image/svg+xml');
   S1.svg = svgText;
   S1.outBlob = new Blob([svgText], { type: 'image/svg+xml' });
   S1.lastKey = key;
 
-  const wrap = $('#wrap1');
-  wrap.innerHTML = `<img alt="矢量化结果">`;
-  $('img', wrap).src = S1.svgUrl;
+  renderStage1();
   $('#hint1').textContent = ms.toFixed(0) + ' ms';
 
   setStats('stats1', [
@@ -949,8 +1211,6 @@ function showVectorResult(svgText, ms, key) {
   ]);
 
   $('#dl1').disabled = false;
-  $('#dlEps').disabled = false;
-  $('#dlDxf').disabled = false;
   $('#copy1').disabled = false;
 }
 
@@ -970,12 +1230,12 @@ async function runVectorize(force) {
   prog.start('准备中');
 
   try {
+    hideNotice();
     const options = collectOptions();
     const wantSvgo = $('#svgoOn').checked;
-    const exportMode = $('#exportMode').value;
     const preOpts = collectPreOptions();
     const key = JSON.stringify({
-      e: S1.engine, o: options, s: wantSvgo, m: exportMode,
+      e: S1.engine, o: options, s: wantSvgo,
       p: preOpts, q: collectPostOptions(1),
       w: S1.w, h: S1.h, f: S1.file && S1.file.name
     });
@@ -1060,8 +1320,8 @@ async function runVectorize(force) {
       } catch (e) { console.warn('背景层剥离跳过', e); }
     }
 
-    /* 老软件兼容模式跳过 SVGO：其紧凑输出（相对命令 / 合并路径）会加剧老解析器出错 */
-    if (wantSvgo && exportMode !== 'legacy') {
+    /* v8.9 起移除 CorelDRAW X4 老软件兼容，统一走标准 SVG + SVGO 清洁输出 */
+    if (wantSvgo) {
       prog.stage(90, 'SVG 优化');
       try {
         const t1 = performance.now();
@@ -1177,14 +1437,10 @@ async function runVectorize(force) {
     }
     if (upsampled > 1) {
       /* 描摹在上采样网格上进行：SVG 的 width/height 强制回写为原始尺寸，
-         viewBox 保持放大网格（浏览器自动等比缩放显示/打印尺寸）；
-         EPS 导出侧已支持 viewBox≠width 的等比缩放 */
+         viewBox 保持放大网格（浏览器自动等比缩放显示/打印尺寸） */
       svgText = ensureSvgSize(svgText, pw / upsampled, ph / upsampled, true, pw, ph);
     } else {
       svgText = ensureSvgSize(svgText, pw, ph);
-    }
-    if (exportMode === 'legacy') {
-      svgText = toLegacySvg(svgText);
     }
     const ms = performance.now() - t0;
     showVectorResult(svgText, ms, key);
@@ -1200,7 +1456,7 @@ async function runVectorize(force) {
   } catch (err) {
     console.error(err);
     prog.fail('转换失败');
-    alert('转换失败：' + (err && err.message ? err.message : err));
+    showNotice('转换失败：' + (err && err.message ? err.message : err), 'err');
   } finally {
     restore();
     vectorRunActive = false;
@@ -1213,47 +1469,58 @@ async function runVectorize(force) {
 }
 
 function clearS1() {
-  revoke(S1.srcUrl); revoke(S1.svgUrl);
-  S1.imageData = null; S1.srcUrl = ''; S1.svgUrl = ''; S1.svg = ''; S1.lastKey = '';
+  revoke(S1.srcUrl); revoke(S1.svgUrl); revoke(S1.wireUrl);
+  S1.imageData = null; S1.file = null; S1.srcUrl = ''; S1.svgUrl = ''; S1.wireUrl = '';
+  S1.svg = ''; S1.outBlob = null; S1.lastKey = '';
+  S1.viewMode = 'side'; S1.zoom = 1; S1.panX = 0; S1.panY = 0; S1.splitPos = 0.5;
   PROG[1].reset();
   $('#file1').innerHTML = '';
   $('#run1').disabled = true;
+  $('#rerun1').classList.add('hidden');
   $('#dl1').disabled = true;
-  $('#dlEps').disabled = true;
-  $('#dlDxf').disabled = true;
   $('#copy1').disabled = true;
-  $('#viewToggle1').style.display = 'none';
+  $('#hint1').textContent = '等待导入图片';
   $('#stats1').classList.add('hidden');
-  $('#stage1').innerHTML = emptyState(ICON_IMAGE, '载入一张图片后开始转换', '转换全程在本地完成，不产生任何网络请求');
+  $('#stage1').innerHTML = emptyState(ICON_IMAGE, '导入或拖入图片开始转换', '转换后可直接放大 800%、拉链叠加或切换「线框节点」检查边缘毛刺与节点数量');
   const reco = $('#recoBox');
   if (reco) reco.classList.add('hidden');
+  updateInspectControls();
 }
 
 const onFile1 = async file => {
   try {
+    hideNotice();
     const res = await loadRaster(file);
     S1.imageData = res.imageData;
     S1.w = res.w; S1.h = res.h;
     S1.file = file;
     S1.outName = stripExt(file.name) + '.svg';
     S1.lastKey = '';
-    revoke(S1.srcUrl);
+    S1.zoom = 1; S1.panX = 0; S1.panY = 0;
+    if (S1.viewMode !== 'side') S1.viewMode = 'side';
+    revoke(S1.srcUrl); revoke(S1.svgUrl); revoke(S1.wireUrl);
+    S1.svgUrl = ''; S1.wireUrl = ''; S1.svg = ''; S1.outBlob = null;
     S1.srcUrl = URL.createObjectURL(file);
     renderStage1();
     PROG[1].reset();
     fileTag($('#file1'), file, clearS1);
     $('#run1').disabled = false;
     $('#rerun1').classList.remove('hidden');
+    $('#dl1').disabled = true;
+    $('#copy1').disabled = true;
+    $('#hint1').textContent = `${S1.w} × ${S1.h} · 待转换`;
+    $('#stats1').classList.add('hidden');
     /* 智能推荐：异步检测图像类型（不阻塞预览） */
     setTimeout(updateRecommendation, 60);
   } catch (err) {
-    alert('无法读取该图片：' + (err.message || err));
+    showNotice('无法读取该图片：' + (err.message || err), 'err');
   }
 };
 
-/* 工具栏按钮：点击选择；预览区：直接拖放（同一处理函数） */
-const pick1 = wireDrop($('#import1'), onFile1);
-wireDropZone($('#stage1'), onFile1, pick1);
+/* 左侧上传区 + 顶部换图按钮共享选图器；右侧舞台支持直接拖放换图 */
+const pick1 = wireDrop($('#drop1'), onFile1);
+$('#import1').addEventListener('click', () => pick1.click());
+wireDropZone($('#stage1'), onFile1, null);
 
 $('#engineSeg').addEventListener('click', e => {
   const b = e.target.closest('button');
@@ -1311,78 +1578,45 @@ function presetAdv(id) {
 
 const TEMPLATES = [
   {
-    id: 'daily', name: '我的常用', desc: '常规吊牌 · 保留细节',
+    id: 'daily', name: '默认均衡', desc: 'Logo/日常图标 · 细节与整洁平衡',
     params: presetParams('logo'),
     adv: presetAdv('logo'),
-    pre: { size: 1600, denoise: true, smooth: 0, colors: 0 },
+    pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: true, tol: 50, frag: true, fragTol: 6, fillSnap: true }
   },
   {
-    id: 'lean', name: '节点精简', desc: 'EPS 线条更顺 · 节点减约 2/3',
-    /* 有意与 logo 不同：更激进去噪 + 更大的锚点容差，用于压对象数（v7.2 实测层差 32 在此档无收益） */
-    params: { filterSpeckle: 14, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 8 },
-    adv: presetAdv('logo'),
-    pre: { size: 1600, denoise: true, smooth: 0, colors: 0 },
-    post: { merge: true, tol: 200, frag: true, fragTol: 6, fillSnap: true }
-  },
-  {
-    id: 'artwork', name: '插画精细', desc: '自研 · 圆形物体完美还原 + 细节保留',
-    /* 只有去噪取 6（比 logo 更保细节），其余沿用 logo 实测值 */
+    id: 'artwork', name: '卡通插画', desc: '抗锯齿圆润轮廓 · 保护高光细节',
     params: { ...presetParams('logo'), filterSpeckle: 6 },
     adv: presetAdv('logo'),
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: true, tol: 150, frag: true, fragTol: 6, fillSnap: true }
   },
   {
-    id: 'smooth', name: '平滑增强', desc: '细节保留 · 边缘最平滑（含上采样）',
-    params: presetParams('logo'),
+    id: 'lean', name: '极简少节点', desc: '合并碎块与锚点 · 更易编辑',
+    params: { filterSpeckle: 14, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 8 },
     adv: presetAdv('logo'),
-    pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
-    post: { merge: true, tol: 200, frag: true, fragTol: 6, fillSnap: true }
+    pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: false },
+    post: { merge: true, tol: 200, frag: true, fragTol: 8, fillSnap: true }
   },
   {
-    id: 'tiny', name: '极小文件', desc: 'CDR 打开最快 · 接受少量简化',
-    /* 有意与 logo 不同：高去噪 + 高容差 + 48 色量化（v7.2 实测层差 32 零收益，保持 20）
-       v8.6：近似色合并关闭 —— 该档靠量化降色，再做近似色归并收益边际且会二次损失颜色 */
-    params: { filterSpeckle: 16, layerDifference: 20, maxColors: 0, cornerThreshold: 60, lengthThreshold: 16 },
-    adv: presetAdv('logo'),
-    pre: { size: 1200, denoise: true, smooth: 1, colors: 48 },
-    post: { merge: true, tol: 200, frag: true, fragTol: 10, fillSnap: false }
-  },
-  {
-    id: 'faithful', name: '高保真', desc: '细节优先 · 形状还原',
-    /* 有意与 logo 不同：低去噪 + 宽拐角 + 最细节。
-       v8.2：层差 24 → 16（对齐实测最优的 detail 档：PSNR 34.79 vs 34.09，白缺失更少）
-       v8.6：合并关闭，近似色合并随之关闭（不改颜色，保持与原图逐色一致） */
+    id: 'faithful', name: '高保真细节', desc: '保留细微高光与浅色过渡',
     params: { filterSpeckle: 4, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 4 },
     adv: presetAdv('logo'),
-    pre: { size: 2400, denoise: false, smooth: 0, colors: 0 },
+    pre: { size: 2400, denoise: false, smooth: 0, colors: 0, upsample: true },
     post: { merge: false, tol: 30, frag: false, fragTol: 4, fillSnap: false }
   },
   {
-    id: 'photo', name: '多色照片', desc: '商品照片 · 减少色块',
-    params: presetParams('logo'),
-    adv: presetAdv('logo'),
-    pre: { size: 1600, denoise: true, smooth: 1, colors: 48 },
-    post: { merge: true, tol: 100, frag: true, fragTol: 8, fillSnap: true }
-  },
-  {
-    id: 'editable', name: '易编辑（叠加）', desc: '分层叠加 · 移动单块不露白',
-    /* v8.2 新增：cutout 是"马赛克"结构（相邻面共用边界），在编辑器里单独移动一块会撕出白缝。
-       stacked 是"下层完整、上层覆盖"，移动任意一块只会露出下层颜色，不产生空洞。
-       代价：PSNR 比 cutout 低约 0.6~1.2 dB（实测 4/32：32.72 vs 33.95），故不设为默认。 */
+    id: 'editable', name: '分层叠加', desc: '色块各自完整 · 移动不露白缝',
     params: presetParams('logo'),
     adv: { clustering: 'color-cluster', hierarchical: 'stacked' },
-    pre: { size: 1600, denoise: true, smooth: 0, colors: 0 },
+    pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: true, tol: 50, frag: true, fragTol: 6, fillSnap: true }
   },
   {
-    id: 'line', name: '线稿印章', desc: '黑白线条 · 中心线平滑',
-    /* 有意与 logo 不同：黑白二值分区 + stacked（无相邻色块共享边界问题），故唯一保留 edge。
-       v8.6：近似色合并关闭 —— 黑白线稿只有两个色，合并无收益，反而会损失抗锯齿过渡色。 */
+    id: 'line', name: '黑白线稿', desc: '纯黑白轮廓 · 适合文字/印章',
     params: { filterSpeckle: 2, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 4 },
     adv: { clustering: 'bw', hierarchical: 'stacked' },
-    pre: { size: 1600, denoise: true, smooth: 0, colors: 0 },
+    pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: false, tol: 50, frag: true, fragTol: 4, edge: 1, fillSnap: false }
   }
 ];
@@ -1402,27 +1636,36 @@ function setCtlCheck(sel, on) {
 }
 
 function applyTemplate(tpl) {
-  const isVtracer = S1.engine === 'vtracer';
-
-  if (isVtracer) {
-    const rows = $$('#params .row');
-    SCHEMA.vtracer.forEach((def, i) => {
-      if (!tpl.params || tpl.params[def.key] === undefined) return;
-      const input = $('input', rows[i]);
-      if (!input) return;
-      input.value = tpl.params[def.key];
-      input.dispatchEvent(new Event('input'));
-      input.dispatchEvent(new Event('change'));
+  if (S1.engine !== 'vtracer') {
+    S1.engine = 'vtracer';
+    S1.preset = 'logo';
+    $$('#engineSeg button').forEach(x => {
+      const on = x.dataset.engine === 'vtracer';
+      x.classList.toggle('on', on);
+      x.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
-    const advRows = $$('#advBox .row');
-    ADV.vtracer.forEach((def, i) => {
-      if (!tpl.adv || tpl.adv[def.key] === undefined) return;
-      const el = $('select', advRows[i]) || $('input', advRows[i]);
-      if (!el) return;
-      el.value = tpl.adv[def.key];
-      el.dispatchEvent(new Event('change'));
-    });
+    renderPresets();
+    renderParams();
   }
+  S1.template = tpl.id;
+
+  const rows = $$('#params .row');
+  SCHEMA.vtracer.forEach((def, i) => {
+    if (!tpl.params || tpl.params[def.key] === undefined) return;
+    const input = $('input', rows[i]);
+    if (!input) return;
+    input.value = tpl.params[def.key];
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('change'));
+  });
+  const advRows = $$('#advBox .row');
+  ADV.vtracer.forEach((def, i) => {
+    if (!tpl.adv || tpl.adv[def.key] === undefined) return;
+    const el = $('select', advRows[i]) || $('input', advRows[i]);
+    if (!el) return;
+    el.value = tpl.adv[def.key];
+    el.dispatchEvent(new Event('change'));
+  });
 
   if (tpl.pre) {
     setCtlValue('#preSize', tpl.pre.size, 'change');
@@ -1443,6 +1686,7 @@ function applyTemplate(tpl) {
   }
 
   S1.lastKey = '';
+  updateAdvSummary();
   /* 参数已变：若已载入图片则自动重算 —— 否则用户会看到'结果还是上一个模板' */
   if (S1.imageData) setTimeout(() => { runVectorize(false); }, 0);
   $$('#templates .preset').forEach(b => b.classList.toggle('on', b.dataset.tpl === tpl.id));
@@ -1451,8 +1695,7 @@ function applyTemplate(tpl) {
   const st = $('#tplStatus');
   if (st) {
     st.classList.remove('hidden');
-    st.innerHTML = '已套用模板：<b>' + escapeHtml(tpl.name) + '</b>'
-      + (isVtracer ? '' : '（当前引擎非 VTracer，仅套用了预处理与后处理设置）');
+    st.innerHTML = '当前风格：<b>' + escapeHtml(tpl.name) + '</b>';
   }
 }
 
@@ -1462,7 +1705,7 @@ function renderTemplates() {
   host.innerHTML = '';
   TEMPLATES.forEach(tpl => {
     const b = document.createElement('button');
-    b.className = 'preset';
+    b.className = 'preset' + (tpl.id === S1.template ? ' on' : '');
     b.type = 'button';
     b.dataset.tpl = tpl.id;
     b.innerHTML = '<span class="p1">' + escapeHtml(tpl.name) + '</span>'
@@ -1554,15 +1797,15 @@ function analyzeImage(imgData) {
 
 function recommendFromAnalysis(a) {
   if (a.type === 'photo') {
-    return { tplId: 'photo', reason: '连续色调图像——走照片预设并限制 48 色，抑制色块数量的同时保留渐变层次。' };
+    return { tplId: 'faithful', reason: '连续色调或渐变较多——建议用「高保真细节」保留浅色过渡与细腻轮廓。' };
   }
   if (a.type === 'blend') {
-    return { tplId: 'artwork', reason: '检测到抗锯齿混合边缘——「插画精细」的全曲线拟合 + 圆形基元拟合 + 上采样能最精确地还原轮廓。' };
+    return { tplId: 'artwork', reason: '检测到抗锯齿混合边缘——「卡通插画」能更好保护高光与圆润轮廓。' };
   }
   if (a.type === 'line') {
-    return { tplId: 'line', reason: '极少色数的线条图形——黑白描摹模式最干净。' };
+    return { tplId: 'line', reason: '极少色数的线条图形——「黑白线稿」描摹最干净。' };
   }
-  return { tplId: 'daily', reason: '色块分明的扁平图形——轻度平滑即可，无需额外处理。' };
+  return { tplId: 'daily', reason: '色块分明的扁平图形——「默认均衡」兼顾细节还原与整洁度。' };
 }
 
 function updateRecommendation() {
@@ -1585,7 +1828,7 @@ function updateRecommendation() {
   meta.push(a.colors + ' 色');
   meta.push('采样 ' + a.sampled + ' px');
   $('#recoType').textContent = '检测到：' + (TYPE_LABELS[a.type] || a.type);
-  $('#recoMeta').textContent = '　·　' + meta.join(' · ');
+  $('#recoMeta').textContent = meta.join(' · ');
   $('#recoReason').textContent = reco.reason;
   const btn = $('#recoApply');
   btn.querySelector('.p1').textContent = '套用推荐：' + tpl.name;
@@ -1599,19 +1842,39 @@ $('#advToggle').addEventListener('click', () => {
   const t = $('#advToggle');
   t.classList.toggle('open');
   $('#advBox').classList.toggle('open');
+  syncFoldHeights();
 });
 
 $('#run1').addEventListener('click', () => runVectorize(false));
 $('#rerun1').addEventListener('click', () => runVectorize(true));
-$('#svgoOn').addEventListener('change', () => { S1.lastKey = ''; });
+$('#svgoOn').addEventListener('change', () => { S1.lastKey = ''; updateAdvSummary(); });
 
-$('#exportMode').addEventListener('change', e => {
-  S1.lastKey = '';
+$('#viewSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-view]');
+  if (!b || b.disabled) return;
+  S1.viewMode = b.dataset.view;
+  renderStage1();
 });
 
-$('#viewToggle1').addEventListener('click', () => {
-  S1.singleView = !S1.singleView;
-  applySingleView();
+$('#zoomIn').addEventListener('click', () => {
+  if (!S1.imageData) return;
+  S1.zoom = Math.min(8, S1.zoom * 1.35);
+  applyViewportTransform();
+});
+$('#zoomOut').addEventListener('click', () => {
+  if (!S1.imageData) return;
+  S1.zoom = Math.max(0.5, S1.zoom / 1.35);
+  applyViewportTransform();
+});
+$('#zoomReset').addEventListener('click', () => {
+  if (!S1.imageData) return;
+  S1.zoom = 1; S1.panX = 0; S1.panY = 0;
+  applyViewportTransform();
+});
+$('#zoomFit').addEventListener('click', () => {
+  if (!S1.imageData) return;
+  S1.zoom = 1; S1.panX = 0; S1.panY = 0;
+  applyViewportTransform();
 });
 
 $('#dl1').addEventListener('click', () => {
@@ -1737,8 +2000,7 @@ function showMergeStatus(i, stats, warnings) {
 
     const shown = stats.colors.slice(0, 8).map(escapeHtml).join(' ');
     lines.push(`检测到 <b>${stats.colorCount}</b> 种颜色：${shown}`
-      + (stats.colorCount > 8 ? ` 等 ${stats.colorCount} 种` : '')
-      + `　（印刷交稿建议转 CMYK，可用「下载 EPS」）`);
+      + (stats.colorCount > 8 ? ` 等 ${stats.colorCount} 种` : ''));
   }
   if (warnings && warnings.length) {
     lines.push('⚠ ' + warnings.map(escapeHtml).join('；'));
@@ -1748,66 +2010,6 @@ function showMergeStatus(i, stats, warnings) {
   el.classList.remove('hidden');
 }
 
-/* ---------- CMYK EPS 导出 ---------- */
-
-function exportCmykEps(svgText, fileName, statusId, checkboxId) {
-  const status = $(statusId);
-  try {
-    const transparent = $(checkboxId).checked;
-    const { eps, warnings, shapes } = svgToCmykEps(svgText, {
-      transparent,
-      title: fileName
-    });
-    if (!status) return;
-    status.classList.remove('hidden');
-    if (!eps) {
-      status.textContent = '⚠ ' + warnings.join('；');
-      return;
-    }
-    download(new Blob([eps], { type: 'application/postscript' }), fileName);
-    status.textContent = '已导出 ' + shapes + ' 个图形'
-      + (transparent ? '（透明底）' : '（白底）')
-      + (warnings.length ? ' ⚠ ' + warnings.join('；') : '');
-  } catch (e) {
-    console.error(e);
-    if (status) {
-      status.classList.remove('hidden');
-      status.textContent = '⚠ EPS 导出失败：' + (e.message || e);
-    }
-  }
-}
-
-$('#dlEps').addEventListener('click', () => {
-  if (!S1.svg) return;
-  exportCmykEps(S1.svg, (S1.outName || 'vector').replace(/\.svg$/, '') + '-cmyk.eps', '#epsStatus', '#epsTransparent');
-});
-
-$('#dlDxf').addEventListener('click', async () => {
-  if (!S1.svg) return;
-  /* 动态加载：DXF 为低频功能，不占用首屏模块图 */
-  let svgToDxf;
-  try {
-    ({ svgToDxf } = await import('./dxf-export.js'));
-  } catch (e) {
-    alert('DXF 模块加载失败：' + (e.message || e));
-    return;
-  }
-  const r = svgToDxf(S1.svg);
-  if (!r.dxf) {
-    alert('DXF 导出失败：' + (r.warnings.join('；') || '无可用路径'));
-    return;
-  }
-  const blob = new Blob([r.dxf], { type: 'application/dxf' });
-  const url = URL.createObjectURL(blob);
-  const a2 = document.createElement('a');
-  a2.href = url;
-  a2.download = (S1.outName || 'vector').replace(/\.svg$/, '') + '.dxf';
-  a2.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  const hint = $('#hint1');
-  if (hint) hint.textContent = 'DXF 已导出：' + r.shapes + ' 条路径 · ' + r.layers + ' 个颜色图层';
-});
-
 $('#copy1').addEventListener('click', async () => {
   const b = $('#copy1');
   try {
@@ -1816,7 +2018,7 @@ $('#copy1').addEventListener('click', async () => {
     b.classList.add('done');
     setTimeout(() => { b.textContent = '复制源码'; b.classList.remove('done'); }, 1400);
   } catch {
-    alert('浏览器拒绝了剪贴板访问');
+    showNotice('浏览器拒绝了剪贴板访问，请使用「下载 SVG」保存文件', 'err');
   }
 });
 
@@ -1871,6 +2073,15 @@ function makeDemo(kind) {
   }
   return c;
 }
+
+$('#demo1Color').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
+});
+$('#demo1Line').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
+});
 
 
 /* ============================ Tab2 · 矢量转位图 ============================ */
@@ -1927,6 +2138,15 @@ async function rasterizeViaCanvas(svgUrl, w, h, bg, format) {
   return c;
 }
 
+$('#demo1Color').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
+});
+$('#demo1Line').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
+});
+
 function downsample(srcCanvas, w, h) {
   if (srcCanvas.width === w && srcCanvas.height === h) return srcCanvas;
   const c = document.createElement('canvas');
@@ -1937,6 +2157,15 @@ function downsample(srcCanvas, w, h) {
   ctx.drawImage(srcCanvas, 0, 0, w, h);
   return c;
 }
+
+$('#demo1Color').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
+});
+$('#demo1Line').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
+});
 
 async function runRasterize() {
   const btn = $('#run2');
@@ -2044,7 +2273,7 @@ async function runRasterize() {
   } catch (err) {
     console.error(err);
     prog.fail('渲染失败');
-    alert('渲染失败：' + (err.message || err));
+    showNotice('渲染失败：' + (err.message || err), 'err');
   } finally {
     restore();
   }
@@ -2052,6 +2281,7 @@ async function runRasterize() {
 
 wireDrop($('#drop2'), async file => {
   try {
+    hideNotice();
     await loadSvgForRaster(file);
     fileTag($('#file2'), file, () => {
       revoke(S2.svgUrl);
@@ -2063,7 +2293,7 @@ wireDrop($('#drop2'), async file => {
       $('#stats2').classList.add('hidden');
       $('#stage2').innerHTML = emptyState(ICON_IMAGE, '载入 SVG 后生成位图', 'resvg 引擎提供跨设备一致的抗锯齿质量');
     });
-  } catch (err) { alert(err.message || err); }
+  } catch (err) { showNotice(err.message || err, 'err'); }
 });
 
 $('#outBg').addEventListener('change', e => {
@@ -2112,6 +2342,7 @@ function localOptimize(src, opt) {
 
 wireDrop($('#drop3'), async file => {
   try {
+    hideNotice();
     const text = await readSvgFile(file);
     if (!/<svg[\s>]/i.test(text)) throw new Error('这不是一个有效的 SVG 文件');
     if (!hasDrawable(text)) throw new Error('这个 SVG 里没有任何可绘制内容（path / rect / text 等）');
@@ -2129,11 +2360,10 @@ wireDrop($('#drop3'), async file => {
       $('#run3').disabled = true;
       $('#dl3').disabled = true;
       $('#dl3z').disabled = true;
-      $('#dlEps3').disabled = true;
       $('#stats3').classList.add('hidden');
       $('#stage3').innerHTML = emptyState(ICON_SQUEEZE, '载入 SVG 后开始优化', 'SVGO 在本地压缩，不改变矢量外观');
     });
-  } catch (err) { alert(err.message || err); }
+  } catch (err) { showNotice(err.message || err, 'err'); }
 });
 
 $('#optPrec').addEventListener('input', e => { $('#optPrecV').textContent = e.target.value; });
@@ -2237,12 +2467,11 @@ $('#run3').addEventListener('click', async () => {
 
     $('#dl3').disabled = false;
     $('#dl3z').disabled = !S3.gz;
-    $('#dlEps3').disabled = false;
     prog.done('完成 · ' + ms.toFixed(0) + 'ms');
   } catch (err) {
     console.error(err);
     prog.fail('优化失败');
-    alert('优化失败：' + (err.message || err));
+    showNotice('优化失败：' + (err.message || err), 'err');
   } finally {
     restore();
   }
@@ -2253,11 +2482,6 @@ $('#dl3').addEventListener('click', () => {
 });
 $('#dl3z').addEventListener('click', () => {
   if (S3.gz && S3.file) download(S3.gz, stripExt(S3.file.name) + '.min.svgz');
-});
-
-$('#dlEps3').addEventListener('click', () => {
-  if (!S3.out) return;
-  exportCmykEps(S3.out, stripExt(S3.file ? S3.file.name : 'svg') + '-cmyk.eps', '#epsStatus3', '#epsTransparent3');
 });
 
 /* ============================ Tab4 · 去背景（纯色底） ============================
@@ -2287,6 +2511,15 @@ function imageDataToCanvas(imageData) {
   c.getContext('2d').putImageData(imageData, 0, 0);
   return c;
 }
+
+$('#demo1Color').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
+});
+$('#demo1Line').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
+});
 
 function collectMatteOpts() {
   return {
@@ -2538,6 +2771,15 @@ function makeMatteDemo() {
   return c;
 }
 
+$('#demo1Color').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('color'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-logo.png', { type: 'image/png' }));
+});
+$('#demo1Line').addEventListener('click', async () => {
+  const blob = await canvasToBlob(makeDemo('line'), 'image/png');
+  if (blob) await onFile1(new File([blob], 'demo-line.png', { type: 'image/png' }));
+});
+
 $('#demo4').addEventListener('click', async () => {
   const c = makeMatteDemo();
   const blob = await canvasToBlob(c, 'image/png');
@@ -2547,26 +2789,31 @@ $('#demo4').addEventListener('click', async () => {
 /* ============================ 启动 ============================ */
 
 wireDevPanel();
-/* 位图页：设置大卡片（tab 切换） */
+const nClose = $('#noticeClose');
+if (nClose) nClose.addEventListener('click', hideNotice);
+/* 位图页：高级微调折叠卡片与内部切换 */
+wireFold('foldAdv', false);
 wireSetTabs();
 /* 优化页：折叠卡片手风琴 */
 wireFold('foldPost3', false, 'settings3');
 wireFold('foldOpt', true, 'settings3');
-wireFold('foldEps3', false, 'settings3');
 
-/* 「设置」大卡片：顶部切换按钮 */
+/* 「高级微调」折叠区：子面板切换 */
 function wireSetTabs() {
   $$('#setTabs .set-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       const target = tab.dataset.set;
       $$('#setTabs .set-tab').forEach(t => t.classList.toggle('on', t === tab));
-      $$('#settingsCard .set-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === target));
+      $$('#foldAdv .set-pane').forEach(p => p.classList.toggle('on', p.dataset.pane === target));
+      syncFoldHeights();
     });
   });
 }
 renderPresets();
 renderParams();
 renderTemplates();
+updateInspectControls();
+updateOutputSummaries();
 
 /* 告知看门狗：模块脚本已成功执行 */
 window.__vkBooted = true;

@@ -99,9 +99,9 @@ console.log('\n=== v7.1 模板健壮性（两处实测发现的缺陷）===');
        'exports.TEMPLATES=TEMPLATES;exports.PRESETS=PRESETS;'].join('\n'))(box);
     const { TEMPLATES: T, PRESETS: P } = box;
     const ids = T.map(t => t.id);
-    ok(T.length === 9, `TEMPLATES 共 9 条（实得 ${T.length}）`);
-    ok(JSON.stringify(ids) === JSON.stringify(['daily', 'lean', 'artwork', 'smooth', 'tiny', 'faithful', 'photo', 'editable', 'line']),
-      '模板 id 与顺序未变：' + ids.join(','));
+    ok(T.length === 6, `TEMPLATES 共 6 条（实得 ${T.length}）`);
+    ok(JSON.stringify(ids) === JSON.stringify(['daily', 'artwork', 'lean', 'faithful', 'editable', 'line']),
+      '模板 id 与顺序正确：' + ids.join(','));
 
     /* 缺陷①：adv 必须解析出 clustering / hierarchical（否则会沿用上一次的选择） */
     const noHier = T.filter(t => !t.adv || !t.adv.hierarchical).map(t => t.id);
@@ -117,11 +117,8 @@ console.log('\n=== v7.1 模板健壮性（两处实测发现的缺陷）===');
     const EXPECT_TPL = {
       daily:    { filterSpeckle: 8,  layerDifference: 16 },
       artwork:  { filterSpeckle: 6,  layerDifference: 16 },
-      smooth:   { filterSpeckle: 8,  layerDifference: 16 },
-      faithful: { filterSpeckle: 4,  layerDifference: 16 },
-      photo:    { filterSpeckle: 8,  layerDifference: 16 },
       lean:     { filterSpeckle: 14, layerDifference: 16 },
-      tiny:     { filterSpeckle: 16, layerDifference: 20 },
+      faithful: { filterSpeckle: 4,  layerDifference: 16 },
       editable: { filterSpeckle: 8,  layerDifference: 16 },
       line:     { filterSpeckle: 2,  layerDifference: 16 },
     };
@@ -134,24 +131,18 @@ console.log('\n=== v7.1 模板健壮性（两处实测发现的缺陷）===');
 
     /* v8.0 新增：与预设同源的模板必须**始终**等于该预设（改预设不会让模板落后） */
     const logo = P.vtracer.logo.opts;
-    const synced = ['daily', 'smooth', 'photo'];
-    for (const id of synced) {
-      const t = T.find(x => x.id === id);
-      ok(t.params.filterSpeckle === logo.filterSpeckle
-        && t.params.layerDifference === logo.layerDifference
-        && t.params.cornerThreshold === logo.cornerThreshold
-        && t.params.lengthThreshold === logo.lengthThreshold,
-        `模板 ${id} 与 logo 预设同源（去噪/层差/拐角/细节四项一致）`);
-    }
+    const daily = T.find(x => x.id === 'daily');
+    ok(daily.params.filterSpeckle === logo.filterSpeckle
+      && daily.params.layerDifference === logo.layerDifference
+      && daily.params.cornerThreshold === logo.cornerThreshold
+      && daily.params.lengthThreshold === logo.lengthThreshold,
+      '模板 daily 与 logo 预设同源（去噪/层差/拐角/细节四项一致）');
     const art = T.find(x => x.id === 'artwork');
     ok(art.params.filterSpeckle === 6 && art.params.layerDifference === logo.layerDifference,
       'artwork 仅去噪有意不同（6），其余与 logo 同源');
     const lean = T.find(x => x.id === 'lean');
     ok(lean.params.filterSpeckle === 14 && lean.params.layerDifference === 16,
-      'lean 有意保持 14/16（体积优先档，不跟随 logo）');
-    const tiny = T.find(x => x.id === 'tiny');
-    ok(tiny.params.filterSpeckle === 16 && tiny.params.layerDifference === 20,
-      'tiny 有意保持 16/20（v7.2 实测层差 32 零收益）');
+      'lean 有意保持 14/16（少节点档，不跟随 logo）');
     const edit = T.find(x => x.id === 'editable');
     ok(edit && edit.adv.hierarchical === 'stacked',
       'editable 模板为 stacked（移动单块不露白）');
@@ -172,8 +163,8 @@ console.log('\n=== 版本一致性（防止文档版本号漂移）===');
   const heads = [...cl.matchAll(/^## \[(\d+\.\d+)\]/gm)].map(m => m[1]);
   ok(heads.length > 0 && heads[0] === pkg, 'CHANGELOG 最新条目 [' + (heads[0] || '-') + '] == package.json ' + pkg);
   /* 只检查**标题行**的小数位数（正文里的示例、历史记录、SVG 路径坐标不算） */
-  const docs = ['docs/CHANGELOG.md', 'docs/PLAN_HIGH_FIDELITY.md', 'docs/PLAN_PARALLEL_ENGINE.md',
-    'docs/PLAN_JOINT_OPTIMIZATION.md', 'docs/COMPARISON_DESKTOP_VS_WEB.md'];
+  const docs = ['docs/CHANGELOG.md', 'docs/PLAN_ROADMAP_V9.md', 'docs/PLAN_HIGH_FIDELITY.md',
+    'docs/PLAN_PARALLEL_ENGINE.md', 'docs/PLAN_JOINT_OPTIMIZATION.md', 'docs/COMPARISON_DESKTOP_VS_WEB.md'];
   const bad = [];
   for (const d of docs) {
     const fp = path.join(root, d);
@@ -270,7 +261,7 @@ console.log('\n=== 管线冲突修复（v8.6）===');
     '边界吸附保留子路径结构（M/Z 逐个重建）');
   /* ⑤ 背景剥离必须在 SVGO / 同色合并之前，否则白背景会和白细节并成一条被整条删除 */
   const dropIdx = src.indexOf("if (post1.dropBg)");
-  const svgoIdx = src.indexOf("if (wantSvgo && exportMode !== 'legacy')");
+  const svgoIdx = src.indexOf("if (wantSvgo) {");
   const mergeIdx = src.indexOf('await mergeSameColorPaths(svgText');
   ok(dropIdx > 0 && dropIdx < svgoIdx && dropIdx < mergeIdx, '背景剥离顺序在 SVGO / 同色合并之前');
   ok(/const bg = dropBackgroundLayer\(svgText/.test(src), '背景剥离调用保留');
@@ -291,15 +282,33 @@ console.log('\n=== 管线冲突修复（v8.6）===');
   const tplSrc = src.slice(src.indexOf('const TEMPLATES = ['), src.indexOf('function setCtlValue'));
   const tplRows = [...tplSrc.matchAll(/id: '([a-z]+)'[\s\S]*?post: \{([^}]*)\}/g)]
     .map(m => ({ id: m[1], post: m[2] }));
-  ok(tplRows.length === 9, '解析到 9 个模板的 post 配置（实得 ' + tplRows.length + '）');
+  ok(tplRows.length === 6, '解析到 6 个模板的 post 配置（实得 ' + tplRows.length + '）');
   const missingSnap = tplRows.filter(r => !/fillSnap:\s*(true|false)/.test(r.post)).map(r => r.id);
   ok(missingSnap.length === 0, '每个模板都显式声明 fillSnap（缺失：' + (missingSnap.join(',') || '无') + '）');
   const snapOn = tplRows.filter(r => /fillSnap:\s*true/.test(r.post)).map(r => r.id);
   const snapOff = tplRows.filter(r => /fillSnap:\s*false/.test(r.post)).map(r => r.id);
-  for (const id of ['daily', 'lean', 'artwork', 'smooth', 'photo', 'editable']) {
+  for (const id of ['daily', 'artwork', 'lean', 'editable']) {
     ok(snapOn.includes(id), '模板 ' + id + ' 近似色合并开启');
   }
-  for (const id of ['tiny', 'faithful', 'line']) ok(snapOff.includes(id), '模板 ' + id + ' 近似色合并关闭');
+  for (const id of ['faithful', 'line']) ok(snapOff.includes(id), '模板 ' + id + ' 近似色合并关闭');
+}
+
+console.log('\n=== v8.9 UI 精简与检视工作台契约 ===');
+{
+  const navCount = (html.match(/<nav class="tabs"/g) || []).length;
+  ok(navCount === 1, `全局导航栏唯一（实得 ${navCount}）`);
+  for (const tab of ['r2v', 'v2r', 'matte', 'opt']) {
+    ok(html.includes(`data-tab="${tab}"`), `保留顶层标签页 ${tab}`);
+  }
+  for (const id of ['drop1', 'foldAdv', 'viewSeg', 'zoomOut', 'zoomReset', 'zoomIn', 'zoomFit', 'noticeBar']) {
+    ok(html.includes(`id="${id}"`), `#${id} 存在`);
+  }
+  ok(/function buildWireframeSvg/.test(src), '线框与锚点检视构建函数存在');
+  ok(!/(dlEps|dlDxf|exportMode|epsTransparent|foldEps3|toLegacySvg)/.test(html + src),
+    'CorelDRAW X4 / CMYK EPS / DXF 已从界面彻底移除');
+  const build = fs.readFileSync(path.join(root, 'scripts/build.mjs'), 'utf8');
+  ok(/eps-export\.js/.test(build) && /dxf-export\.js/.test(build) && /cmyk\.js/.test(build),
+    '已将废弃导出模块列入 build DEV_ONLY');
 }
 
 console.log('\n' + (fail ? `✗ 失败 ${fail} 项` : '✓ 全部通过'));

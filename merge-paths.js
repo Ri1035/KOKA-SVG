@@ -24,8 +24,7 @@
  *   - text / image / use 等元素完全不经 Paper.js，原样保留
  * ============================================================ */
 
-import { absolutizePath } from './svg-compat.js';
-import { arcToCubics } from './eps-export.js';
+import { absolutizePath, arcToCubics } from './svg-compat.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const SHAPE_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon']);

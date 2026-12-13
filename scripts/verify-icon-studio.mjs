@@ -7,7 +7,9 @@ import {
   findSubjectBounds,
   computeSquarePlan,
   protectInteriorFromMatte,
-  buildIcoBytes
+  buildIcoBytes,
+  parseSvgViewBox,
+  buildSquareSvg
 } from '../icon-studio.js';
 
 let fail = 0;
@@ -118,6 +120,30 @@ const ok = (cond, msg) => {
   ok(cornerA === 0, `外围白底保持透明（alpha=${cornerA}）`);
   ok(matte[centerIdx + 3] === 255 && matte[centerIdx] === 255,
     `图标内部封闭白块受保护不被误抠（rgba=${matte[centerIdx]},${matte[centerIdx + 1]},${matte[centerIdx + 2]},${matte[centerIdx + 3]}）`);
+}
+
+/* 6. 1:1 纯矢量 SVG 图标封装校验（绝不用 <image> 套壳） */
+{
+  const srcSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="460" viewBox="0 0 640 460"><path fill="#8b6ff0" d="M160 60h320v320H160z"/></svg>';
+  const vb = parseSvgViewBox(srcSvg, 640, 460);
+  ok(vb.x === 0 && vb.y === 0 && vb.w === 640 && vb.h === 460, 'parseSvgViewBox 正确解析矩形视口');
+
+  const bounds = { x: 160, y: 60, w: 320, h: 320, empty: false };
+  const sqRemove = buildSquareSvg(srcSvg, 640, 460, bounds, {
+    size: 512, fitMode: 'crop', paddingPct: 8, bgMode: 'remove', plateBg: 'transparent', radiusPct: 22
+  });
+  ok(sqRemove.svg.includes('width="512" height="512" viewBox="0 0 512 512"'), '1:1 SVG 根尺寸与 viewBox 严格为 512×512');
+  ok(!/<image\b/i.test(sqRemove.svg) && /<path\b/i.test(sqRemove.svg), '1:1 SVG 为纯矢量路径，不含 <image> 位图套壳');
+  ok(sqRemove.svg.includes('clipPath id="vk-icon-clip"') && sqRemove.svg.includes('rx="112.64"'), '圆角 22% 注入合法 <clipPath>');
+  ok(!sqRemove.svg.includes('<rect width="512" height="512" fill='), '去白底透明模式不添加底板矩形');
+
+  const sqKeep = buildSquareSvg(srcSvg, 640, 460, bounds, {
+    size: 256, fitMode: 'crop', paddingPct: 10, bgMode: 'keep', plateBg: 'transparent',
+    borderColor: [255, 255, 255], radiusPct: 50
+  });
+  ok(sqKeep.svg.includes('viewBox="0 0 256 256"') && sqKeep.svg.includes('<rect width="256" height="256" fill="#ffffff"/>'),
+    '不去白底模式自动补齐 1:1 纯白底板');
+  ok(sqKeep.svg.includes('<circle cx="128" cy="128" r="128"/>'), '50% 圆角输出正圆 clipPath');
 }
 
 process.exit(fail ? 1 : 0);

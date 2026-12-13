@@ -1,0 +1,2596 @@
+/* ============================================================================
+ * KOKA-VectorKit 亚像素共享边界精绘引擎（Precision Engine · v9.3）
+ *
+ * 管线设计融合：
+ *   - J. Diebel, "Bayesian Image Vectorization" (Stanford PhD Thesis, 2008)
+ *   - zavants/VectorFree (MIT OR Apache-2.0)：CIE Lab 聚类与抗锯齿混色剔除、
+ *     交汇点切分共享边界图、50% 等值线亚像素反解、直臂求交角点锐化、
+ *     Taubin 无收缩平滑、Clean-Lines 与 Schneider 最小二乘三次贝塞尔拟合
+ *   - Vector Magic 逆向几何约束（03_VM算法参考.md）：C1 切线连续、共线直化、正圆还原
+ *
+ * 零外部依赖，纯 TypedArray ES Module，同时支持浏览器主线程（带协作式让帧）与 Node 回归测试。
+ * ============================================================================ */
+
+const OUTSIDE = 65535;
+const KAPPA = 0.5522847498307936; // 4 * (sqrt(2) - 1) / 3，精确四段三次贝塞尔正圆系数
+
+/* ==================== 1. CIE Lab (D65) 感知色彩空间 ==================== */
+
+const SRGB_TO_LIN = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const c = i / 255;
+  SRGB_TO_LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+const XN = 0.95047;
+const YN = 1.0;
+const ZN = 1.08883;
+
+function labF(t) {
+  return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+}
+
+function labFinv(t) {
+  const t3 = t * t * t;
+  return t3 > 0.008856 ? t3 : (t - 16 / 116) / 7.787;
+}
+
+function linearToSrgb(c) {
+  const v = c <= 0 ? 0 : c >= 1 ? 1 : c;
+  const s = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(s * 255)));
+}
+
+export function rgbToLab(r, g, b) {
+  const rl = SRGB_TO_LIN[r & 255];
+  const gl = SRGB_TO_LIN[g & 255];
+  const bl = SRGB_TO_LIN[b & 255];
+  const x = (0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / XN;
+  const y = (0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl) / YN;
+  const z = (0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl) / ZN;
+  const fx = labF(x), fy = labF(y), fz = labF(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+export function labToRgb(l, a, b) {
+  const fy = (l + 16) / 116;
+  const fx = fy + a / 500;
+  const fz = fy - b / 200;
+  const x = labFinv(fx) * XN;
+  const y = labFinv(fy) * YN;
+  const z = labFinv(fz) * ZN;
+  const r = 3.2404542 * x - 1.5371385 * y - 0.4985314 * z;
+  const g = -0.9692660 * x + 1.8760108 * y + 0.0415560 * z;
+  const bl = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z;
+  return [linearToSrgb(r), linearToSrgb(g), linearToSrgb(bl)];
+}
+
+function rgbToHex(c) {
+  return '#' +
+    Math.max(0, Math.min(255, Math.round(c[0]))).toString(16).padStart(2, '0') +
+    Math.max(0, Math.min(255, Math.round(c[1]))).toString(16).padStart(2, '0') +
+    Math.max(0, Math.min(255, Math.round(c[2]))).toString(16).padStart(2, '0');
+}
+
+/* ==================== 2. 预处理滤波与预乘 Alpha 双线性超采样 ==================== */
+
+/** 逐通道中值滤波（保留边界，跳过透明像素） */
+export function medianFilterRgba(rgba, w, h, radius = 1) {
+  const out = new Uint8ClampedArray(rgba);
+  const r = Math.max(1, radius | 0);
+  const maxWin = (2 * r + 1) * (2 * r + 1);
+  const cr = new Uint8Array(maxWin);
+  const cg = new Uint8Array(maxWin);
+  const cb = new Uint8Array(maxWin);
+
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r);
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (rgba[idx + 3] < 128) continue;
+      const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
+      let cnt = 0;
+      for (let ny = y0; ny <= y1; ny++) {
+        const row = ny * w;
+        for (let nx = x0; nx <= x1; nx++) {
+          const qi = (row + nx) * 4;
+          if (rgba[qi + 3] < 128) continue;
+          cr[cnt] = rgba[qi];
+          cg[cnt] = rgba[qi + 1];
+          cb[cnt] = rgba[qi + 2];
+          cnt++;
+        }
+      }
+      if (cnt > 0) {
+        const sr = cr.subarray(0, cnt).sort();
+        const sg = cg.subarray(0, cnt).sort();
+        const sb = cb.subarray(0, cnt).sort();
+        const mid = cnt >> 1;
+        out[idx] = sr[mid];
+        out[idx + 1] = sg[mid];
+        out[idx + 2] = sb[mid];
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 整数倍预乘 Alpha 双线性超采样（防止透明像素的黑底 RGB 渗入实体轮廓边缘）
+ */
+export function upscaleRgba(rgba, w, h, factor) {
+  if (factor <= 1) return { data: rgba, width: w, height: h };
+  const nw = w * factor;
+  const nh = h * factor;
+  let hasAlpha = false;
+  for (let i = 3; i < rgba.length; i += 4) {
+    if (rgba[i] < 255) { hasAlpha = true; break; }
+  }
+
+  let src = rgba;
+  if (hasAlpha) {
+    src = new Uint8ClampedArray(rgba.length);
+    for (let i = 0; i < rgba.length; i += 4) {
+      const a = rgba[i + 3];
+      src[i] = (rgba[i] * a + 127) / 255;
+      src[i + 1] = (rgba[i + 1] * a + 127) / 255;
+      src[i + 2] = (rgba[i + 2] * a + 127) / 255;
+      src[i + 3] = a;
+    }
+  }
+
+  const out = new Uint8ClampedArray(nw * nh * 4);
+  const invF = 1 / factor;
+
+  // 预计算 x 方向映射表
+  const x0Arr = new Int32Array(nw);
+  const x1Arr = new Int32Array(nw);
+  const txArr = new Float32Array(nw);
+  for (let x = 0; x < nw; x++) {
+    const sx = (x + 0.5) * invF - 0.5;
+    const fx = Math.floor(sx);
+    x0Arr[x] = fx < 0 ? 0 : fx >= w ? w - 1 : fx;
+    x1Arr[x] = fx + 1 < 0 ? 0 : fx + 1 >= w ? w - 1 : fx + 1;
+    txArr[x] = sx - fx;
+    if (sx <= 0) txArr[x] = 0;
+    else if (sx >= w - 1) txArr[x] = 0;
+  }
+
+  for (let y = 0; y < nh; y++) {
+    const sy = (y + 0.5) * invF - 0.5;
+    const fy = Math.floor(sy);
+    const y0 = fy < 0 ? 0 : fy >= h ? h - 1 : fy;
+    const y1 = fy + 1 < 0 ? 0 : fy + 1 >= h ? h - 1 : fy + 1;
+    const ty = sy <= 0 || sy >= h - 1 ? 0 : sy - fy;
+    const oty = 1 - ty;
+    const row0 = y0 * w;
+    const row1 = y1 * w;
+    const outRow = y * nw;
+
+    for (let x = 0; x < nw; x++) {
+      const x0 = x0Arr[x], x1 = x1Arr[x];
+      const tx = txArr[x], otx = 1 - tx;
+      const w00 = otx * oty, w10 = tx * oty, w01 = otx * ty, w11 = tx * ty;
+      const i00 = (row0 + x0) * 4;
+      const i10 = (row0 + x1) * 4;
+      const i01 = (row1 + x0) * 4;
+      const i11 = (row1 + x1) * 4;
+      const oi = (outRow + x) * 4;
+
+      const r = src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11;
+      const g = src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11;
+      const b = src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11;
+      const a = src[i00 + 3] * w00 + src[i10 + 3] * w10 + src[i01 + 3] * w01 + src[i11 + 3] * w11;
+
+      if (hasAlpha) {
+        const ai = Math.round(a);
+        if (ai > 0) {
+          out[oi] = Math.min(255, Math.round((r * 255) / a));
+          out[oi + 1] = Math.min(255, Math.round((g * 255) / a));
+          out[oi + 2] = Math.min(255, Math.round((b * 255) / a));
+          out[oi + 3] = ai;
+        } else {
+          out[oi] = out[oi + 1] = out[oi + 2] = out[oi + 3] = 0;
+        }
+      } else {
+        out[oi] = Math.round(r);
+        out[oi + 1] = Math.round(g);
+        out[oi + 2] = Math.round(b);
+        out[oi + 3] = 255;
+      }
+    }
+  }
+  return { data: out, width: nw, height: nh };
+}
+
+/* ==================== 3. 感知调色板与抗锯齿混色剔除 ==================== */
+
+function buildHistogram(rgba, bits, limitExact = 0) {
+  const shift = 8 - bits;
+  if (bits === 5) {
+    const size = 32768;
+    const sumR = new Float64Array(size);
+    const sumG = new Float64Array(size);
+    const sumB = new Float64Array(size);
+    const cnt = new Uint32Array(size);
+    for (let i = 0; i < rgba.length; i += 4) {
+      if (rgba[i + 3] < 128) continue;
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+      const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+      sumR[key] += r;
+      sumG[key] += g;
+      sumB[key] += b;
+      cnt[key]++;
+    }
+    const bins = [];
+    for (let k = 0; k < size; k++) {
+      const n = cnt[k];
+      if (!n) continue;
+      const r = sumR[k] / n, g = sumG[k] / n, b = sumB[k] / n;
+      const lab = rgbToLab(Math.round(r), Math.round(g), Math.round(b));
+      bins.push({ l: lab[0], a: lab[1], b: lab[2], r, g, bl: b, w: n });
+    }
+    bins.sort((x, y) => (y.w - x.w) || (x.r - y.r) || (x.g - y.g) || (x.bl - y.bl));
+    return bins;
+  }
+
+  const map = new Map();
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3] < 128) continue;
+    const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+    const key = ((r >> shift) << (2 * bits)) | ((g >> shift) << bits) | (b >> shift);
+    let e = map.get(key);
+    if (!e) {
+      if (limitExact > 0 && map.size >= limitExact) return null;
+      e = [0, 0, 0, 0];
+      map.set(key, e);
+    }
+    e[0] += r; e[1] += g; e[2] += b; e[3]++;
+  }
+  const bins = [];
+  for (const e of map.values()) {
+    const n = e[3];
+    const r = e[0] / n, g = e[1] / n, b = e[2] / n;
+    const lab = rgbToLab(Math.round(r), Math.round(g), Math.round(b));
+    bins.push({ l: lab[0], a: lab[1], b: lab[2], r, g, bl: b, w: n });
+  }
+  bins.sort((x, y) => (y.w - x.w) || (x.r - y.r) || (x.g - y.g) || (x.bl - y.bl));
+  return bins;
+}
+
+function packBins(bins) {
+  const n = bins.length;
+  const L = new Float32Array(n);
+  const A = new Float32Array(n);
+  const B = new Float32Array(n);
+  const R = new Float32Array(n);
+  const G = new Float32Array(n);
+  const BL = new Float32Array(n);
+  const W = new Float32Array(n);
+  const SW = new Float32Array(n);
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const x = bins[i];
+    L[i] = x.l; A[i] = x.a; B[i] = x.b;
+    R[i] = x.r; G[i] = x.g; BL[i] = x.bl;
+    W[i] = x.w; SW[i] = Math.sqrt(x.w);
+    total += x.w;
+  }
+  return { n, L, A, B, R, G, BL, W, SW, total };
+}
+
+function kmeansLab(pb, k) {
+  const { n, L, A, B, W, SW } = pb;
+  const K = Math.max(1, Math.min(k, n));
+  const cL = new Float32Array(K);
+  const cA = new Float32Array(K);
+  const cB = new Float32Array(K);
+
+  cL[0] = L[0]; cA[0] = A[0]; cB[0] = B[0];
+  const d2 = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const dl = L[i] - cL[0], da = A[i] - cA[0], db = B[i] - cB[0];
+    d2[i] = dl * dl + da * da + db * db;
+  }
+
+  let actualK = 1;
+  while (actualK < K) {
+    let bestIdx = 0, bestScore = -1;
+    for (let i = 0; i < n; i++) {
+      const sc = SW[i] * d2[i];
+      if (sc > bestScore) { bestScore = sc; bestIdx = i; }
+    }
+    if (bestScore <= 0) break;
+    const nl = L[bestIdx], na = A[bestIdx], nb = B[bestIdx];
+    cL[actualK] = nl; cA[actualK] = na; cB[actualK] = nb;
+    actualK++;
+    for (let i = 0; i < n; i++) {
+      const dl = L[i] - nl, da = A[i] - na, db = B[i] - nb;
+      const dist = dl * dl + da * da + db * db;
+      if (dist < d2[i]) d2[i] = dist;
+    }
+  }
+
+  const assign = new Int32Array(n);
+  const sL = new Float64Array(actualK);
+  const sA = new Float64Array(actualK);
+  const sB = new Float64Array(actualK);
+  const sW = new Float64Array(actualK);
+
+  for (let iter = 0; iter < 25; iter++) {
+    let changed = false;
+    for (let i = 0; i < n; i++) {
+      const li = L[i], ai = A[i], bi = B[i];
+      let best = 0, bd = Infinity;
+      for (let j = 0; j < actualK; j++) {
+        const dl = li - cL[j], da = ai - cA[j], db = bi - cB[j];
+        const d = dl * dl + da * da + db * db;
+        if (d < bd) { bd = d; best = j; }
+      }
+      if (best !== assign[i]) { assign[i] = best; changed = true; }
+    }
+    sL.fill(0); sA.fill(0); sB.fill(0); sW.fill(0);
+    for (let i = 0; i < n; i++) {
+      const g = assign[i], w = W[i];
+      sL[g] += L[i] * w; sA[g] += A[i] * w; sB[g] += B[i] * w; sW[g] += w;
+    }
+    for (let j = 0; j < actualK; j++) {
+      if (sW[j] > 0) { cL[j] = sL[j] / sW[j]; cA[j] = sA[j] / sW[j]; cB[j] = sB[j] / sW[j]; }
+    }
+    if (!changed) break;
+  }
+
+  return { k: actualK, cL, cA, cB, assign };
+}
+
+/** 计算 RGB 点 v 到线段 a-b 的垂直平方距离（投影严格落在内部时返回，否则返回 -1） */
+function blendDist2Rgb(vr, vg, vb, ar, ag, ab, br, bg, bb, tMin = 0.03, tMax = 0.97) {
+  const abr = br - ar, abg = bg - ag, abb = bb - ab;
+  const len2 = abr * abr + abg * abg + abb * abb;
+  if (len2 < 1) return -1;
+  const avr = vr - ar, avg = vg - ag, avb = vb - ab;
+  const t = (avr * abr + avg * abg + avb * abb) / len2;
+  if (t < tMin || t > tMax) return -1;
+  const dr = avr - t * abr, dg = avg - t * abg, db = avb - t * abb;
+  return dr * dr + dg * dg + db * db;
+}
+
+/** 将聚类中心转为实际调色板色：插画/图标取每簇众数（避开边缘混色偏移），照片取均值 */
+function clusterColors(pb, km, kind) {
+  const { n, R, G, BL, W } = pb;
+  const { k, cL, cA, cB, assign } = km;
+  const weights = new Float64Array(k);
+  const modeIdx = new Int32Array(k).fill(-1);
+  const modeW = new Float32Array(k).fill(-1);
+
+  for (let i = 0; i < n; i++) {
+    const j = assign[i];
+    const w = W[i];
+    weights[j] += w;
+    if (w > modeW[j]) { modeW[j] = w; modeIdx[j] = i; }
+  }
+
+  const out = [];
+  for (let j = 0; j < k; j++) {
+    if (weights[j] <= 0) continue;
+    let rgb;
+    if (kind === 'photo') {
+      rgb = labToRgb(cL[j], cA[j], cB[j]);
+    } else {
+      const mi = modeIdx[j];
+      rgb = [Math.round(R[mi]), Math.round(G[mi]), Math.round(BL[mi])];
+    }
+    const exist = out.find(e => e.rgb[0] === rgb[0] && e.rgb[1] === rgb[1] && e.rgb[2] === rgb[2]);
+    if (exist) exist.w += weights[j];
+    else out.push({ rgb, w: weights[j] });
+  }
+  return out;
+}
+
+/**
+ * 计算每个候选调色板色在原图上的空间内点统计：
+ * 真正的设计色块（如棕色狗鼻、雪地小石、红按钮）拥有大量 4-邻域同色的二维内部像素；
+ * 抗锯齿过渡灰边仅呈 1~2px 细线分布，内部像素比例极低。
+ */
+function computeSpatialInteriorStats(rgba, w, h, list) {
+  const m = list.length;
+  const pR = new Float32Array(m), pG = new Float32Array(m), pB = new Float32Array(m);
+  for (let i = 0; i < m; i++) {
+    pR[i] = list[i].rgb[0]; pG[i] = list[i].rgb[1]; pB[i] = list[i].rgb[2];
+  }
+  // 大图等距抽样至 ~600px 宽即可准确反映二维厚度，耗时 < 3ms
+  const step = Math.max(1, Math.floor(Math.max(w, h) / 600));
+  const sw = Math.ceil(w / step), sh = Math.ceil(h / step);
+  const grid = new Int16Array(sw * sh).fill(-1);
+  const tot = new Uint32Array(m);
+  const intr = new Uint32Array(m);
+
+  for (let sy = 0; sy < sh; sy++) {
+    const y = sy * step;
+    const row = y * w;
+    const sRow = sy * sw;
+    for (let sx = 0; sx < sw; sx++) {
+      const i = (row + sx * step) * 4;
+      if (rgba[i + 3] < 128) continue;
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+      let best = 0, bd = Infinity;
+      for (let j = 0; j < m; j++) {
+        const dr = r - pR[j], dg = g - pG[j], db = b - pB[j];
+        const d = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+        if (d < bd) { bd = d; best = j; }
+      }
+      grid[sRow + sx] = best;
+      tot[best]++;
+    }
+  }
+
+  for (let sy = 1; sy < sh - 1; sy++) {
+    const sRow = sy * sw;
+    for (let sx = 1; sx < sw - 1; sx++) {
+      const c = grid[sRow + sx];
+      if (c < 0) continue;
+      if (grid[sRow + sx - 1] === c && grid[sRow + sx + 1] === c &&
+          grid[sRow - sw + sx] === c && grid[sRow + sw + sx] === c) {
+        intr[c]++;
+      }
+    }
+  }
+  return { tot, intr, totalPx: sw * sh };
+}
+
+/**
+ * 剔除「既落在两主色 RGB 连线上、又在空间上仅呈 1px 细条（无二维实体内部）」的抗锯齿过渡色。
+ * 这样黑/白轮廓间的灰边会被彻底清除，而真实的棕色/灰色/橙色实体区域绝不会被误删。
+ */
+function pruneBlendColors(pal, total, rgba, w, h) {
+  const list = pal.slice();
+  if (list.length <= 2) {
+    list.sort((a, b) => b.w - a.w);
+    return list.map(e => e.rgb);
+  }
+  const spatial = (rgba && w > 0 && h > 0) ? computeSpatialInteriorStats(rgba, w, h, list) : null;
+  const origIdx = list.map((_, i) => i);
+
+  for (;;) {
+    let removed = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].w > total * 0.035 || list.length <= 2) continue;
+      // 空间二维实体保护：只要有成片内部像素，就一定是设计色块而非抗锯齿细边
+      if (spatial) {
+        const oi = origIdx[i];
+        const tc = spatial.tot[oi];
+        const ic = spatial.intr[oi];
+        if (tc > 0 && (ic >= 24 || (ic >= 6 && ic / tc >= 0.24))) continue;
+      }
+      const v = list[i].rgb;
+      let isBlend = false;
+      outer: for (let a = 0; a < list.length; a++) {
+        if (a === i) continue;
+        const ca = list[a].rgb;
+        for (let b = a + 1; b < list.length; b++) {
+          if (b === i) continue;
+          const cb = list[b].rgb;
+          const d2 = blendDist2Rgb(v[0], v[1], v[2], ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], 0.05, 0.95);
+          if (d2 >= 0 && d2 < 14 * 14) { isBlend = true; break outer; }
+        }
+      }
+      if (isBlend) { list.splice(i, 1); origIdx.splice(i, 1); removed = true; break; }
+    }
+    if (!removed) break;
+  }
+  list.sort((a, b) => b.w - a.w);
+  // 合并人眼不可辨的近重复色（如 JPEG 压缩在纯白背景里产生的 #fefefe / #fdfcf5，ΔE < 3.8）
+  const dedup = [];
+  const dedupLab = [];
+  for (const item of list) {
+    const lab = rgbToLab(item.rgb[0], item.rgb[1], item.rgb[2]);
+    let dup = false;
+    for (let j = 0; j < dedupLab.length; j++) {
+      const dl = lab[0] - dedupLab[j][0], da = lab[1] - dedupLab[j][1], db = lab[2] - dedupLab[j][2];
+      if (dl * dl + da * da + db * db < 3.8 * 3.8) { dup = true; break; }
+    }
+    if (!dup) { dedup.push(item.rgb); dedupLab.push(lab); }
+  }
+  return dedup;
+}
+
+/** 统计调色板解释的像素占比，并按 3-bit 粗桶聚合检测小面积高对比度点缀色（如红按钮/橙饰条） */
+function evaluatePalette(pb, palette, radius, blends, accentDE, accentMinW) {
+  const m = palette.length;
+  const pL = new Float32Array(m), pA = new Float32Array(m), pB = new Float32Array(m);
+  const pR = new Float32Array(m), pG = new Float32Array(m), pBl = new Float32Array(m);
+  for (let i = 0; i < m; i++) {
+    const c = palette[i];
+    const lab = rgbToLab(c[0], c[1], c[2]);
+    pL[i] = lab[0]; pA[i] = lab[1]; pB[i] = lab[2];
+    pR[i] = c[0]; pG[i] = c[1]; pBl[i] = c[2];
+  }
+
+  const r2 = radius * radius;
+  const rb2 = (radius * 2.2) * (radius * 2.2);
+  const accentD2 = accentDE * accentDE;
+  const blendCap = pb.total * 0.004;
+
+  let inside = 0;
+  let missedAccent = false;
+  const accentBuckets = accentMinW > 0 ? new Float32Array(512) : null;
+
+  for (let i = 0; i < pb.n; i++) {
+    const li = pb.L[i], ai = pb.A[i], bi = pb.B[i];
+    let minD2 = Infinity;
+    for (let j = 0; j < m; j++) {
+      const dl = li - pL[j], da = ai - pA[j], db = bi - pB[j];
+      const d = dl * dl + da * da + db * db;
+      if (d < minD2) minD2 = d;
+    }
+    if (minD2 <= r2) {
+      inside += pb.W[i];
+      continue;
+    }
+    let okBlend = false;
+    if (blends && pb.W[i] <= blendCap) {
+      const vr = pb.R[i], vg = pb.G[i], vb = pb.BL[i];
+      pairLoop: for (let a = 0; a < m; a++) {
+        for (let b = a + 1; b < m; b++) {
+          const d2 = blendDist2Rgb(vr, vg, vb, pR[a], pG[a], pBl[a], pR[b], pG[b], pBl[b], 0.03, 0.97);
+          if (d2 >= 0 && d2 <= rb2) { okBlend = true; break pairLoop; }
+        }
+      }
+    }
+    if (okBlend) {
+      inside += pb.W[i];
+    } else if (accentBuckets && minD2 >= accentD2) {
+      const bk = ((Math.round(pb.R[i]) >> 5) << 6) | ((Math.round(pb.G[i]) >> 5) << 3) | (Math.round(pb.BL[i]) >> 5);
+      accentBuckets[bk] += pb.W[i];
+      if (accentBuckets[bk] >= accentMinW) missedAccent = true;
+    }
+  }
+  return { frac: inside / Math.max(1, pb.total), missedAccent };
+}
+
+function autoArtPalette(pb, kind, quality, rgba, w, h) {
+  const radius = quality === 'high' ? 7.0 : quality === 'low' ? 15 : 9.0;
+  const target = quality === 'high' ? 0.9978 : quality === 'low' ? 0.99 : 0.9965;
+  const accentDE = quality === 'high' ? 14 : quality === 'low' ? 28 : 18;
+  const accentMinW = quality === 'low' ? 0 : Math.max(14, pb.total * (quality === 'high' ? 0.00012 : 0.0002));
+  const maxK = Math.min(32, pb.n);
+  const blends = kind === 'art_blended';
+
+  let best = [[255, 255, 255]];
+  for (let k = 1; k <= maxK; k++) {
+    const km = kmeansLab(pb, k);
+    const pal = pruneBlendColors(clusterColors(pb, km, kind), pb.total, rgba, w, h);
+    const ev = evaluatePalette(pb, pal, radius, blends, accentDE, accentMinW);
+    best = pal;
+    if (ev.frac >= target && !ev.missedAccent) break;
+  }
+  return best;
+}
+
+function autoPhotoPalette(pb, quality) {
+  const minK = quality === 'high' ? 32 : quality === 'low' ? 8 : 16;
+  const target = quality === 'high' ? 2.5 : quality === 'low' ? 6.0 : 4.0;
+  const steps = [8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96];
+  let last = null;
+  for (const k of steps) {
+    if (k < minK) continue;
+    if (k > pb.n) break;
+    const km = kmeansLab(pb, k);
+    let err = 0;
+    for (let i = 0; i < pb.n; i++) {
+      const j = km.assign[i];
+      const dl = pb.L[i] - km.cL[j], da = pb.A[i] - km.cA[j], db = pb.B[i] - km.cB[j];
+      err += Math.sqrt(dl * dl + da * da + db * db) * pb.W[i];
+    }
+    const meanErr = err / Math.max(1, pb.total);
+    last = km;
+    if (meanErr <= target) break;
+  }
+  if (!last) {
+    const out = [];
+    for (let i = 0; i < Math.min(pb.n, 64); i++) {
+      out.push([Math.round(pb.R[i]), Math.round(pb.G[i]), Math.round(pb.BL[i])]);
+    }
+    return out.length ? out : [[255, 255, 255]];
+  }
+  const cols = clusterColors(pb, last, 'photo');
+  cols.sort((a, b) => b.w - a.w);
+  return cols.map(c => c.rgb);
+}
+
+export function choosePalette(rgba, w, h, opts = {}) {
+  const kind = opts.kind || 'art_blended';
+  const quality = opts.quality || 'medium';
+  const numColors = opts.numColors > 0 ? Math.min(256, Math.max(2, Math.round(opts.numColors))) : 0;
+
+  const exact = buildHistogram(rgba, 8, 4097);
+  if (exact && exact.length === 0) return [[255, 255, 255]];
+  if (kind === 'art_flat' && !numColors && exact && exact.length <= 64) {
+    return exact.map(b => [Math.round(b.r), Math.round(b.g), Math.round(b.bl)]);
+  }
+
+  let bins = exact;
+  if (!bins || bins.length > 2500) {
+    bins = buildHistogram(rgba, 5);
+  }
+  if (!bins.length) return [[255, 255, 255]];
+  const pb = packBins(bins);
+
+  if (numColors > 0) {
+    const km = kmeansLab(pb, numColors);
+    const cols = clusterColors(pb, km, kind);
+    if (kind === 'art_blended' && opts.pruneBlends !== false && numColors > 3) {
+      return pruneBlendColors(cols, pb.total, rgba, w, h);
+    }
+    cols.sort((a, b) => b.w - a.w);
+    return cols.map(c => c.rgb);
+  }
+  if (kind === 'photo') return autoPhotoPalette(pb, quality);
+  return autoArtPalette(pb, kind, quality, rgba, w, h);
+}
+
+/* ==================== 4. 混色归属分割、保角滤噪与小连通域吸收 ==================== */
+
+function blendOwner(r, g, b, palR, palG, palB, m, nearestD2) {
+  if (nearestD2 < 12 * 12) return -1;
+  let bestD2 = Infinity;
+  let bestIdx = -1;
+  for (let i = 0; i < m; i++) {
+    const ar = palR[i], ag = palG[i], ab = palB[i];
+    for (let j = i + 1; j < m; j++) {
+      const abr = palR[j] - ar, abg = palG[j] - ag, abb = palB[j] - ab;
+      const len2 = abr * abr + abg * abg + abb * abb;
+      if (len2 < 1) continue;
+      const avr = r - ar, avg = g - ag, avb = b - ab;
+      const t = (avr * abr + avg * abg + avb * abb) / len2;
+      if (t < 0 || t > 1) continue;
+      const dr = avr - t * abr, dg = avg - t * abg, db = avb - t * abb;
+      const d2 = dr * dr + dg * dg + db * db;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = t < 0.5 ? i : j;
+      }
+    }
+  }
+  if (bestIdx >= 0 && bestD2 < 10 * 10 && bestD2 * 4 < nearestD2) return bestIdx;
+  return -1;
+}
+
+function segmentFromPalette(rgba, w, h, palette, blendAware) {
+  const entries = palette.length
+    ? palette.map(rgb => ({ rgb: [rgb[0], rgb[1], rgb[2]], transparent: false, sourceAlpha: false, alpha: 255 }))
+    : [{ rgb: [255, 255, 255], transparent: false, sourceAlpha: false, alpha: 255 }];
+
+  const m = entries.length;
+  const pL = new Float32Array(m), pA = new Float32Array(m), pB = new Float32Array(m);
+  const pR = new Float32Array(m), pG = new Float32Array(m), pBl = new Float32Array(m);
+  for (let i = 0; i < m; i++) {
+    const c = entries[i].rgb;
+    const lab = rgbToLab(c[0], c[1], c[2]);
+    pL[i] = lab[0]; pA[i] = lab[1]; pB[i] = lab[2];
+    pR[i] = c[0]; pG[i] = c[1]; pBl[i] = c[2];
+  }
+
+  let hasAlpha = false;
+  for (let i = 3; i < rgba.length; i += 4) {
+    if (rgba[i] < 128) { hasAlpha = true; break; }
+  }
+  let transparentIdx = -1;
+  if (hasAlpha) {
+    transparentIdx = entries.length;
+    entries.push({ rgb: [255, 255, 255], transparent: true, sourceAlpha: true, alpha: 255 });
+  }
+
+  const n = w * h;
+  const labels = new Uint16Array(n);
+  const cachePlain = new Map();
+  const cacheBlend = new Map();
+
+  const nearestLab = (r, g, b) => {
+    const lab = rgbToLab(r, g, b);
+    let best = 0, bd = Infinity;
+    for (let j = 0; j < m; j++) {
+      const dl = lab[0] - pL[j], da = lab[1] - pA[j], db = lab[2] - pB[j];
+      const d = dl * dl + da * da + db * db;
+      if (d < bd) { bd = d; best = j; }
+    }
+    return best;
+  };
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const p = row + x;
+      const idx = p * 4;
+      if (rgba[idx + 3] < 128) {
+        labels[p] = transparentIdx;
+        continue;
+      }
+      const r = rgba[idx], g = rgba[idx + 1], b = rgba[idx + 2];
+      const key = (r << 16) | (g << 8) | b;
+
+      // 空间梯度门控：仅在局部存在明显颜色跃变的抗锯齿边缘启用混色归属，
+      // 防止平坦渐变或大块中间色区域内部被误判成边缘混色产生麻点
+      let isEdgePx = false;
+      if (blendAware && m > 2) {
+        if (x > 0) {
+          const qi = (p - 1) * 4;
+          if (Math.abs(r - rgba[qi]) + Math.abs(g - rgba[qi + 1]) + Math.abs(b - rgba[qi + 2]) > 28) isEdgePx = true;
+        }
+        if (!isEdgePx && x + 1 < w) {
+          const qi = (p + 1) * 4;
+          if (Math.abs(r - rgba[qi]) + Math.abs(g - rgba[qi + 1]) + Math.abs(b - rgba[qi + 2]) > 28) isEdgePx = true;
+        }
+        if (!isEdgePx && y > 0) {
+          const qi = (p - w) * 4;
+          if (Math.abs(r - rgba[qi]) + Math.abs(g - rgba[qi + 1]) + Math.abs(b - rgba[qi + 2]) > 28) isEdgePx = true;
+        }
+        if (!isEdgePx && y + 1 < h) {
+          const qi = (p + w) * 4;
+          if (Math.abs(r - rgba[qi]) + Math.abs(g - rgba[qi + 1]) + Math.abs(b - rgba[qi + 2]) > 28) isEdgePx = true;
+        }
+      }
+
+      if (isEdgePx) {
+        let lbl = cacheBlend.get(key);
+        if (lbl === undefined) {
+          let best = cachePlain.get(key);
+          if (best === undefined) { best = nearestLab(r, g, b); cachePlain.set(key, best); }
+          const dr = r - pR[best], dg = g - pG[best], db = b - pBl[best];
+          const rgbD2 = dr * dr + dg * dg + db * db;
+          const owner = blendOwner(r, g, b, pR, pG, pBl, m, rgbD2);
+          lbl = owner >= 0 ? owner : best;
+          cacheBlend.set(key, lbl);
+        }
+        labels[p] = lbl;
+      } else {
+        let lbl = cachePlain.get(key);
+        if (lbl === undefined) {
+          lbl = nearestLab(r, g, b);
+          cachePlain.set(key, lbl);
+        }
+        labels[p] = lbl;
+      }
+    }
+  }
+
+  return { width: w, height: h, labels, palette: entries, scale: 1 };
+}
+
+/** 3×3 保角众数滤噪：只翻转绝对少数派（cur<=2 且 best>=5），不磨圆锐角 */
+function modeFilterLabels(labels, w, h) {
+  const src = new Uint16Array(labels);
+  const cLbl = new Uint16Array(9);
+  const cCnt = new Uint8Array(9);
+
+  for (let y = 0; y < h; y++) {
+    const y0 = y > 0 ? y - 1 : 0;
+    const y1 = y + 1 < h ? y + 1 : h - 1;
+    for (let x = 0; x < w; x++) {
+      const x0 = x > 0 ? x - 1 : 0;
+      const x1 = x + 1 < w ? x + 1 : w - 1;
+      let u = 0;
+      for (let ny = y0; ny <= y1; ny++) {
+        const row = ny * w;
+        for (let nx = x0; nx <= x1; nx++) {
+          const l = src[row + nx];
+          let found = -1;
+          for (let k = 0; k < u; k++) {
+            if (cLbl[k] === l) { found = k; break; }
+          }
+          if (found >= 0) cCnt[found]++;
+          else { cLbl[u] = l; cCnt[u] = 1; u++; }
+        }
+      }
+      const p = y * w + x;
+      const cur = src[p];
+      let curN = 0, bestL = cur, bestN = 0;
+      for (let k = 0; k < u; k++) {
+        if (cLbl[k] === cur) curN = cCnt[k];
+        if (cCnt[k] > bestN) { bestN = cCnt[k]; bestL = cLbl[k]; }
+      }
+      if (bestL !== cur && curN <= 2 && bestN >= 5) {
+        labels[p] = bestL;
+      }
+    }
+  }
+}
+
+/** 4-连通小碎片吸收（带高对比度设计细节保护，防止吞掉眼白高光与小按钮） */
+function mergeSmallRegions(seg, minArea, byColor) {
+  if (minArea <= 1) return 0;
+  const { width: w, height: h, labels, palette } = seg;
+  const n = w * h;
+  const comp = new Int32Array(n).fill(-1);
+  const stack = new Int32Array(n);
+  const sizes = [];
+  const compLabel = [];
+
+  for (let s = 0; s < n; s++) {
+    if (comp[s] !== -1) continue;
+    const cid = sizes.length;
+    const lbl = labels[s];
+    let sp = 0, cnt = 0;
+    comp[s] = cid;
+    stack[sp++] = s;
+    while (sp > 0) {
+      const i = stack[--sp];
+      cnt++;
+      const x = i % w, y = (i - x) / w;
+      if (x > 0 && comp[i - 1] === -1 && labels[i - 1] === lbl) { comp[i - 1] = cid; stack[sp++] = i - 1; }
+      if (x + 1 < w && comp[i + 1] === -1 && labels[i + 1] === lbl) { comp[i + 1] = cid; stack[sp++] = i + 1; }
+      if (y > 0 && comp[i - w] === -1 && labels[i - w] === lbl) { comp[i - w] = cid; stack[sp++] = i - w; }
+      if (y + 1 < h && comp[i + w] === -1 && labels[i + w] === lbl) { comp[i + w] = cid; stack[sp++] = i + w; }
+    }
+    sizes.push(cnt);
+    compLabel.push(lbl);
+  }
+
+  const pLab = palette.map(e => rgbToLab(e.rgb[0], e.rgb[1], e.rgb[2]));
+  const borders = new Map();
+  const addBorder = (cid, nbLbl) => {
+    let m = borders.get(cid);
+    if (!m) { m = new Map(); borders.set(cid, m); }
+    m.set(nbLbl, (m.get(nbLbl) || 0) + 1);
+  };
+
+  const lowContrastMaxArea = byColor ? minArea : Math.round(minArea * 3.0);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      const cid = comp[i];
+      if (sizes[cid] >= lowContrastMaxArea) continue;
+      if (x > 0 && comp[i - 1] !== cid) addBorder(cid, labels[i - 1]);
+      if (x + 1 < w && comp[i + 1] !== cid) addBorder(cid, labels[i + 1]);
+      if (y > 0 && comp[i - w] !== cid) addBorder(cid, labels[i - w]);
+      if (y + 1 < h && comp[i + w] !== cid) addBorder(cid, labels[i + w]);
+    }
+  }
+
+  const highContrastKeepArea = Math.max(4, Math.round(minArea * 0.35));
+  const target = new Int32Array(sizes.length).fill(-1);
+
+  for (const [cid, nbMap] of borders.entries()) {
+    const own = compLabel[cid];
+    const ownTrans = palette[own].transparent;
+    const sz = sizes[cid];
+    let pick = -1;
+
+    if (byColor && !ownTrans) {
+      if (sz >= minArea) continue;
+      let bestScore = Infinity;
+      for (const [nl, cnt] of nbMap.entries()) {
+        const dl = pLab[own][0] - pLab[nl][0];
+        const da = pLab[own][1] - pLab[nl][1];
+        const db = pLab[own][2] - pLab[nl][2];
+        const sc = (dl * dl + da * da + db * db) / Math.sqrt(cnt);
+        if (sc < bestScore || (sc === bestScore && nl < pick)) { bestScore = sc; pick = nl; }
+      }
+    } else {
+      let bestCnt = -1;
+      for (const [nl, cnt] of nbMap.entries()) {
+        if (cnt > bestCnt || (cnt === bestCnt && nl < pick)) { bestCnt = cnt; pick = nl; }
+      }
+      if (pick >= 0 && !ownTrans && !palette[pick].transparent) {
+        const dl = pLab[own][0] - pLab[pick][0];
+        const da = pLab[own][1] - pLab[pick][1];
+        const db = pLab[own][2] - pLab[pick][2];
+        const d2 = dl * dl + da * da + db * db;
+        // 大于标准 minArea 但属于低对比 JPEG 蚊噪/浅灰斑块（ΔE < 22）的碎片一并吸收；
+        // 高对比度小元素（ΔE > 42，如眼白高光、小红点）则放宽保护保留
+        if (sz >= minArea) {
+          if (d2 >= 22 * 22) pick = -1;
+        } else if (sz >= highContrastKeepArea && d2 > 42 * 42) {
+          pick = -1;
+        }
+      } else if (sz >= minArea) {
+        pick = -1;
+      }
+    }
+    if (pick >= 0) target[cid] = pick;
+  }
+
+  let merged = 0;
+  for (let i = 0; i < n; i++) {
+    const nl = target[comp[i]];
+    if (nl >= 0) { labels[i] = nl; merged++; }
+  }
+  return merged;
+}
+
+function compactPalette(seg) {
+  const used = new Uint8Array(seg.palette.length);
+  for (let i = 0; i < seg.labels.length; i++) used[seg.labels[i]] = 1;
+  const remap = new Uint16Array(seg.palette.length);
+  const nextPal = [];
+  for (let i = 0; i < seg.palette.length; i++) {
+    if (used[i]) {
+      remap[i] = nextPal.length;
+      nextPal.push(seg.palette[i]);
+    }
+  }
+  if (nextPal.length === seg.palette.length) return;
+  for (let i = 0; i < seg.labels.length; i++) seg.labels[i] = remap[seg.labels[i]];
+  seg.palette = nextPal;
+}
+
+function borderDominantLabel(seg) {
+  const { width: w, height: h, labels, palette } = seg;
+  const counts = new Uint32Array(palette.length);
+  for (let x = 0; x < w; x++) {
+    counts[labels[x]]++;
+    counts[labels[(h - 1) * w + x]]++;
+  }
+  for (let y = 1; y < h - 1; y++) {
+    counts[labels[y * w]]++;
+    counts[labels[y * w + (w - 1)]]++;
+  }
+  let best = 0, bestC = 0;
+  for (let i = 0; i < counts.length; i++) {
+    if (counts[i] > bestC) { bestC = counts[i]; best = i; }
+  }
+  return { label: best, ratio: bestC / Math.max(1, 2 * w + 2 * h - 4) };
+}
+
+/**
+ * 仅剥离「与画布四边 4-连通」的纯白/近白外部背景区：
+ * 完整保护主体内部封闭白色（如宇航服、眼白、白字、高光），
+ * 同时保留原背景 RGB 供 Snapper 做精准 50% 亚像素边界反解。
+ */
+function stripBorderWhiteBackground(seg, minChannel = 244) {
+  const dom = borderDominantLabel(seg);
+  if (dom.ratio < 0.45) return null;
+  const entry = seg.palette[dom.label];
+  if (!entry || entry.transparent) return null;
+  if (entry.rgb[0] < minChannel || entry.rgb[1] < minChannel || entry.rgb[2] < minChannel) return null;
+
+  const { width: w, height: h, labels } = seg;
+  const n = w * h;
+  const target = dom.label;
+  const visited = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  let head = 0, tail = 0;
+
+  const seed = (p) => {
+    if (!visited[p] && labels[p] === target) {
+      visited[p] = 1;
+      queue[tail++] = p;
+    }
+  };
+  for (let x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+  for (let y = 1; y < h - 1; y++) { seed(y * w); seed(y * w + (w - 1)); }
+  if (tail === 0) return null;
+
+  while (head < tail) {
+    const p = queue[head++];
+    const x = p % w, y = (p - x) / w;
+    if (x > 0 && !visited[p - 1] && labels[p - 1] === target) { visited[p - 1] = 1; queue[tail++] = p - 1; }
+    if (x + 1 < w && !visited[p + 1] && labels[p + 1] === target) { visited[p + 1] = 1; queue[tail++] = p + 1; }
+    if (y > 0 && !visited[p - w] && labels[p - w] === target) { visited[p - w] = 1; queue[tail++] = p - w; }
+    if (y + 1 < h && !visited[p + w] && labels[p + w] === target) { visited[p + w] = 1; queue[tail++] = p + w; }
+  }
+
+  const transIdx = seg.palette.length;
+  seg.palette.push({ rgb: [...entry.rgb], transparent: true, sourceAlpha: false, alpha: 255 });
+  for (let i = 0; i < tail; i++) labels[queue[i]] = transIdx;
+  return { strippedRgb: entry.rgb, strippedPixels: tail };
+}
+
+/* ==================== 5. 交汇点切分共享边界图（BoundaryGraph） ==================== */
+
+// 方向编码：0=E(+1,0), 1=W(-1,0), 2=S(0,+1), 3=N(0,-1)
+const DIR_DX = [1, -1, 0, 0];
+const DIR_DY = [0, 0, 1, -1];
+const DIR_LEFT = [3, 2, 0, 1]; // y 向下坐标系左转：E->N, W->S, S->E, N->W
+const DIR_BACK = [1, 0, 3, 2];
+
+function dirFromDelta(dx, dy) {
+  if (dx === 1) return 0;
+  if (dx === -1) return 1;
+  if (dy === 1) return 2;
+  return 3;
+}
+
+export function buildBoundaryGraph(seg) {
+  const w = seg.width;
+  const h = seg.height;
+  const n = w * h;
+  const lab = new Uint16Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = seg.labels[i];
+    lab[i] = seg.palette[l].transparent ? OUTSIDE : l;
+  }
+
+  const px = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? OUTSIDE : lab[y * w + x]);
+
+  const sides = (x, y, d) => {
+    if (d === 0) return [px(x, y - 1), px(x, y)];         // E
+    if (d === 1) return [px(x - 1, y), px(x - 1, y - 1)]; // W
+    if (d === 2) return [px(x, y), px(x - 1, y)];         // S
+    return [px(x - 1, y - 1), px(x, y - 1)];              // N
+  };
+
+  const isEdge = (x, y, d) => {
+    const nx = x + DIR_DX[d], ny = y + DIR_DY[d];
+    if (nx < 0 || ny < 0 || nx > w || ny > h) return false;
+    const s = sides(x, y, d);
+    return s[0] !== s[1];
+  };
+
+  const hCount = w * (h + 1);
+  const edgeId = (x, y, d) => {
+    if (d === 0) return y * w + x;
+    if (d === 1) return y * w + x - 1;
+    if (d === 2) return hCount + y * (w + 1) + x;
+    return hCount + (y - 1) * (w + 1) + x;
+  };
+
+  const degree = (x, y) => {
+    let c = 0;
+    if (isEdge(x, y, 0)) c++;
+    if (isEdge(x, y, 1)) c++;
+    if (isEdge(x, y, 2)) c++;
+    if (isEdge(x, y, 3)) c++;
+    return c;
+  };
+
+  const visited = new Uint8Array(hCount + (w + 1) * h);
+  const chains = [];
+
+  const walk = (sx, sy, d0, stopAtStart) => {
+    const [left, right] = sides(sx, sy, d0);
+    const xs = [sx];
+    const ys = [sy];
+    let x = sx, y = sy, d = d0;
+    for (;;) {
+      visited[edgeId(x, y, d)] = 1;
+      x += DIR_DX[d];
+      y += DIR_DY[d];
+      if (stopAtStart && x === sx && y === sy) {
+        return { xs, ys, left, right, closed: true };
+      }
+      xs.push(x);
+      ys.push(y);
+      if (degree(x, y) > 2) {
+        return { xs, ys, left, right, closed: false };
+      }
+      const back = DIR_BACK[d];
+      let next = -1;
+      for (let nd = 0; nd < 4; nd++) {
+        if (nd !== back && isEdge(x, y, nd)) { next = nd; break; }
+      }
+      if (next < 0) {
+        return { xs, ys, left, right, closed: false };
+      }
+      d = next;
+    }
+  };
+
+  // 先从所有交汇点（degree > 2）出发提取开放链
+  for (let y = 0; y <= h; y++) {
+    for (let x = 0; x <= w; x++) {
+      if (degree(x, y) <= 2) continue;
+      for (let d = 0; d < 4; d++) {
+        if (isEdge(x, y, d) && !visited[edgeId(x, y, d)]) {
+          chains.push(walk(x, y, d, false));
+        }
+      }
+    }
+  }
+  // 剩余未访问边为无交汇点的闭合孤岛环
+  for (let y = 0; y <= h; y++) {
+    for (let x = 0; x <= w; x++) {
+      if (isEdge(x, y, 0) && !visited[edgeId(x, y, 0)]) chains.push(walk(x, y, 0, true));
+      if (isEdge(x, y, 2) && !visited[edgeId(x, y, 2)]) chains.push(walk(x, y, 2, true));
+    }
+  }
+
+  return { width: w, height: h, chains };
+}
+
+/* ==================== 6. Diebel 50% 等值线亚像素反解（Snapper） ==================== */
+
+function createSnapper(seg, srcRgba, srcW, srcH, strippedBgRgb = null) {
+  const scale = Math.max(1, seg.scale || 1);
+  const m = seg.palette.length;
+  const sumR = new Float64Array(m);
+  const sumG = new Float64Array(m);
+  const sumB = new Float64Array(m);
+  const sumN = new Float64Array(m);
+
+  for (let y = 0; y < seg.height; y++) {
+    const sy = Math.min(srcH - 1, (y / scale) | 0);
+    const sRow = sy * srcW;
+    const row = y * seg.width;
+    for (let x = 0; x < seg.width; x++) {
+      const l = seg.labels[row + x];
+      const sx = Math.min(srcW - 1, (x / scale) | 0);
+      const si = (sRow + sx) * 4;
+      if (srcRgba[si + 3] >= 128) {
+        sumR[l] += srcRgba[si];
+        sumG[l] += srcRgba[si + 1];
+        sumB[l] += srcRgba[si + 2];
+        sumN[l]++;
+      }
+    }
+  }
+
+  const means = new Array(m);
+  for (let i = 0; i < m; i++) {
+    if (sumN[i] > 0) {
+      means[i] = [sumR[i] / sumN[i], sumG[i] / sumN[i], sumB[i] / sumN[i]];
+    } else {
+      const c = seg.palette[i].rgb;
+      means[i] = [c[0], c[1], c[2]];
+    }
+  }
+
+  const segW = seg.width;
+  const segH = seg.height;
+
+  const sampleBilinear = (x, y, out) => {
+    const fx = x - 0.5, fy = y - 0.5;
+    const x0 = Math.floor(fx), y0 = Math.floor(fy);
+    const tx = fx - x0, ty = fy - y0;
+    const cx0 = x0 < 0 ? 0 : x0 >= srcW ? srcW - 1 : x0;
+    const cx1 = x0 + 1 < 0 ? 0 : x0 + 1 >= srcW ? srcW - 1 : x0 + 1;
+    const cy0 = y0 < 0 ? 0 : y0 >= srcH ? srcH - 1 : y0;
+    const cy1 = y0 + 1 < 0 ? 0 : y0 + 1 >= srcH ? srcH - 1 : y0 + 1;
+    const i00 = (cy0 * srcW + cx0) * 4;
+    const i10 = (cy0 * srcW + cx1) * 4;
+    const i01 = (cy1 * srcW + cx0) * 4;
+    const i11 = (cy1 * srcW + cx1) * 4;
+    const otx = 1 - tx, oty = 1 - ty;
+    for (let k = 0; k < 4; k++) {
+      const top = srcRgba[i00 + k] * otx + srcRgba[i10 + k] * tx;
+      const bot = srcRgba[i01 + k] * otx + srcRgba[i11 + k] * tx;
+      out[k] = top * oty + bot * ty;
+    }
+  };
+
+  const tmp = new Float64Array(4);
+
+  return {
+    snap(chain, pts, keep) {
+      const L = chain.left, R = chain.right;
+      if (L === OUTSIDE && R === OUTSIDE) return;
+
+      let isAlpha = false;
+      let leftTrans = false;
+      let a0 = 0, a1 = 0, a2 = 0, d0 = 0, d1 = 0, d2 = 0, invLen2 = 0;
+
+      if (L === OUTSIDE || R === OUTSIDE) {
+        let allBorder = true;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          if (p.x > 0 && p.y > 0 && p.x < segW && p.y < segH) { allBorder = false; break; }
+        }
+        if (allBorder) return;
+        if (strippedBgRgb) {
+          // 剥离的纯白外部背景在原图上是不透明色，仍按颜色混合场做精确 50% 亚像素反解
+          const ca = L === OUTSIDE ? strippedBgRgb : means[L];
+          const cb = R === OUTSIDE ? strippedBgRgb : means[R];
+          a0 = ca[0]; a1 = ca[1]; a2 = ca[2];
+          d0 = cb[0] - a0; d1 = cb[1] - a1; d2 = cb[2] - a2;
+          const len2 = d0 * d0 + d1 * d1 + d2 * d2;
+          if (len2 < 30 * 30) return;
+          invLen2 = 1 / len2;
+        } else {
+          isAlpha = true;
+          leftTrans = (L === OUTSIDE);
+        }
+      } else {
+        const ca = means[L], cb = means[R];
+        a0 = ca[0]; a1 = ca[1]; a2 = ca[2];
+        d0 = cb[0] - a0; d1 = cb[1] - a1; d2 = cb[2] - a2;
+        const len2 = d0 * d0 + d1 * d1 + d2 * d2;
+        if (len2 < 30 * 30) return;
+        invLen2 = 1 / len2;
+      }
+
+      const evalF = (qx, qy) => {
+        sampleBilinear(qx, qy, tmp);
+        if (isAlpha) {
+          const al = tmp[3] / 255;
+          return leftTrans ? al : 1 - al;
+        }
+        const t = ((tmp[0] - a0) * d0 + (tmp[1] - a1) * d1 + (tmp[2] - a2) * d2) * invLen2;
+        return t < -0.5 ? -0.5 : t > 1.5 ? 1.5 : t;
+      };
+
+      const n = pts.length;
+      const first = chain.closed ? 0 : 1;
+      const last = chain.closed ? n : Math.max(0, n - 1);
+      const h = 0.35;
+      const inv2h = 1 / (2 * h);
+      const invScale = 1 / scale;
+
+      for (let i = first; i < last; i++) {
+        if (keep[i]) continue;
+        const sx = pts[i].x * invScale;
+        const sy = pts[i].y * invScale;
+        let qx = sx, qy = sy;
+        let ok = false;
+        for (let it = 0; it < 4; it++) {
+          const v = evalF(qx, qy);
+          const gx = (evalF(qx + h, qy) - evalF(qx - h, qy)) * inv2h;
+          const gy = (evalF(qx, qy + h) - evalF(qx, qy - h)) * inv2h;
+          const g2 = gx * gx + gy * gy;
+          if (g2 < 0.15 * 0.15) break;
+          const mul = (0.5 - v) / g2;
+          let stepX = gx * mul, stepY = gy * mul;
+          const sl = Math.hypot(stepX, stepY);
+          if (sl > 0.5) {
+            const sc = 0.5 / sl;
+            stepX *= sc; stepY *= sc;
+          }
+          qx += stepX; qy += stepY;
+          ok = true;
+          if (sl < 0.01) break;
+        }
+        if (ok && Math.hypot(qx - sx, qy - sy) <= 1.0) {
+          pts[i] = { x: qx * scale, y: qy * scale };
+        }
+      }
+    }
+  };
+}
+
+/* ==================== 7. 角点检测/锐化、Taubin 平滑、直线与 Schneider 贝塞尔拟合 ==================== */
+
+const ptSub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+const ptAdd = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
+const ptScale = (a, s) => ({ x: a.x * s, y: a.y * s });
+const ptDot = (a, b) => a.x * b.x + a.y * b.y;
+const ptLen = (a) => Math.hypot(a.x, a.y);
+const ptDist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const ptNorm = (a) => {
+  const l = Math.hypot(a.x, a.y);
+  return l < 1e-12 ? a : { x: a.x / l, y: a.y / l };
+};
+
+function bezierAt(p0, p1, p2, p3, t) {
+  const u = 1 - t;
+  const u2 = u * u, t2 = t * t;
+  const b0 = u2 * u, b1 = 3 * u2 * t, b2 = 3 * u * t2, b3 = t2 * t;
+  return {
+    x: p0.x * b0 + p1.x * b1 + p2.x * b2 + p3.x * b3,
+    y: p0.y * b0 + p1.y * b1 + p2.y * b2 + p3.y * b3
+  };
+}
+
+function fitLine(pts) {
+  const n = pts.length;
+  if (n < 2) return null;
+  let cx = 0, cy = 0;
+  for (let i = 0; i < n; i++) { cx += pts[i].x; cy += pts[i].y; }
+  cx /= n; cy /= n;
+  let sxx = 0, sxy = 0, syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = pts[i].x - cx, dy = pts[i].y - cy;
+    sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
+  }
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const dir = { x: Math.cos(theta), y: Math.sin(theta) };
+  const nx = -dir.y, ny = dir.x;
+  let err2 = 0;
+  for (let i = 0; i < n; i++) {
+    const dist = (pts[i].x - cx) * nx + (pts[i].y - cy) * ny;
+    err2 += dist * dist;
+  }
+  return { c: { x: cx, y: cy }, dir, rms: Math.sqrt(err2 / n) };
+}
+
+function lineIntersect(c1, d1, c2, d2) {
+  const den = d1.x * d2.y - d1.y * d2.x;
+  if (Math.abs(den) < 0.2) return null;
+  const t = ((c2.x - c1.x) * d2.y - (c2.y - c1.y) * d2.x) / den;
+  return { x: c1.x + d1.x * t, y: c1.y + d1.y * t };
+}
+
+const LOOSE_DEG = 15.0;
+
+function detectCorners(pts, closed, maxAngleDeg, span) {
+  const n = pts.length;
+  if (maxAngleDeg <= 0) return [];
+  if (!closed && n < 2 * span + 1) return [];
+  const k = closed ? Math.max(1, Math.min(span, Math.floor(n / 4))) : span;
+  const cosThr = Math.cos(Math.min(179, maxAngleDeg + LOOSE_DEG) * Math.PI / 180);
+
+  const get = (i) => {
+    if (closed) return pts[((i % n) + n) % n];
+    return (i >= 0 && i < n) ? pts[i] : null;
+  };
+
+  const sharp = new Float64Array(n).fill(-Infinity);
+  const kMin = Math.min(k, Math.max(2, Math.floor(k / 4)));
+  for (let i = 0; i < n; i++) {
+    let sum = 0, cnt = 0;
+    const pi = pts[i];
+    for (let kk = kMin; kk <= k; kk++) {
+      const a = get(i - kk), b = get(i + kk);
+      if (a && b) {
+        const vax = a.x - pi.x, vay = a.y - pi.y;
+        const vbx = b.x - pi.x, vby = b.y - pi.y;
+        const la = Math.hypot(vax, vay), lb = Math.hypot(vbx, vby);
+        if (la > 1e-9 && lb > 1e-9) {
+          sum += (vax * vbx + vay * vby) / (la * lb);
+          cnt++;
+        }
+      }
+    }
+    if (cnt > 0) sharp[i] = sum / cnt;
+  }
+
+  const out = [];
+  const nmsR = Math.max(1, Math.floor(k / 2));
+  for (let i = 0; i < n; i++) {
+    if (!closed && (i < 2 || i + 2 >= n)) continue;
+    if (sharp[i] < cosThr) continue;
+    let isMax = true;
+    for (let o = 1; o <= nmsR; o++) {
+      const j1 = closed ? ((i - o) % n + n) % n : i - o;
+      const j2 = closed ? ((i + o) % n + n) % n : i + o;
+      if (j1 >= 0 && j1 < n && (sharp[j1] > sharp[i] || (sharp[j1] === sharp[i] && j1 < i))) { isMax = false; break; }
+      if (j2 >= 0 && j2 < n && (sharp[j2] > sharp[i] || (sharp[j2] === sharp[i] && j2 < i))) { isMax = false; break; }
+    }
+    if (isMax) {
+      const deg = Math.acos(Math.max(-1, Math.min(1, sharp[i]))) * 180 / Math.PI;
+      out.push({ idx: i, deg });
+    }
+  }
+  return out;
+}
+
+function cornerArms(raw, closed, corners, ciIdx, k) {
+  const n = raw.length;
+  const idx = (i) => closed ? ((i % n) + n) % n : (i >= 0 && i < n ? i : -1);
+  const gap = (a, b) => closed ? Math.max(1, ((b - a) % n + n) % n) : Math.abs(b - a);
+  const c = corners[ciIdx];
+  const m = corners.length;
+  const prevGap = (m > 1 && (closed || ciIdx > 0)) ? gap(corners[(ciIdx + m - 1) % m], c) : c + 1;
+  const nextGap = (m > 1 && (closed || ciIdx + 1 < m)) ? gap(c, corners[(ciIdx + 1) % m]) : n - c;
+  const near = Math.floor(k / 3) + 1;
+  const far = Math.max(near + 1, Math.min(k, Math.floor(Math.min(prevGap, nextGap) / 2)));
+
+  const arm = (dir, f) => {
+    const arr = [];
+    for (let o = near; o <= f; o++) {
+      const j = idx(c + dir * o);
+      if (j < 0) return null;
+      arr.push(raw[j]);
+    }
+    return fitLine(arr);
+  };
+
+  const extTol = 0.25 * Math.max(1, k / 8);
+  const extend = (dir, g) => {
+    let best = arm(dir, far);
+    if (!best) return null;
+    const limit = Math.min(Math.floor(g / 2), 8 * k);
+    let f = far * 2;
+    while (best.rms <= 0.45 && f <= limit) {
+      const cand = arm(dir, f);
+      if (cand && cand.rms <= extTol) best = cand;
+      else break;
+      f *= 2;
+    }
+    return best;
+  };
+
+  const a = extend(-1, prevGap);
+  const b = extend(1, nextGap);
+  return (a && b) ? [a, b] : null;
+}
+
+function sharpenCorners(raw, closed, corners, k) {
+  const n = raw.length;
+  const pts = raw.map(p => ({ x: p.x, y: p.y }));
+  const idx = (i) => closed ? ((i % n) + n) % n : (i >= 0 && i < n ? i : -1);
+  const maxMove = Math.max(1.2, (k / 4) * 1.6);
+  const near = Math.floor(k / 3) + 1;
+
+  for (let ci = 0; ci < corners.length; ci++) {
+    const c = corners[ci];
+    const arms = cornerArms(raw, closed, corners, ci, k);
+    if (!arms) continue;
+    const [la, lb] = arms;
+    if (la.rms > 0.45 || lb.rms > 0.45) continue;
+    const x = lineIntersect(la.c, la.dir, lb.c, lb.dir);
+    if (!x || ptDist(x, raw[c]) > maxMove) continue;
+    pts[c] = x;
+    for (let o = 1; o < near; o++) {
+      const ja = idx(c - o);
+      if (ja >= 0) {
+        const v = ptSub(raw[ja], la.c);
+        pts[ja] = ptAdd(la.c, ptScale(la.dir, ptDot(v, la.dir)));
+      }
+      const jb = idx(c + o);
+      if (jb >= 0) {
+        const v = ptSub(raw[jb], lb.c);
+        pts[jb] = ptAdd(lb.c, ptScale(lb.dir, ptDot(v, lb.dir)));
+      }
+    }
+  }
+  return pts;
+}
+
+function taubinSmooth(pts, fixed, cyclic, passes) {
+  const n = pts.length;
+  if (n < 3 || passes <= 0) return;
+  const m = cyclic ? n - 1 : n;
+  const sx = new Float64Array(n);
+  const sy = new Float64Array(n);
+  const factors = [0.5, -0.53];
+
+  for (let pass = 0; pass < passes; pass++) {
+    for (let fi = 0; fi < 2; fi++) {
+      const f = factors[fi];
+      for (let i = 0; i < n; i++) { sx[i] = pts[i].x; sy[i] = pts[i].y; }
+      for (let i = 0; i < m; i++) {
+        if (fixed[i]) continue;
+        let pIdx, nIdx;
+        if (cyclic) {
+          pIdx = (i + m - 1) % m;
+          nIdx = (i + 1) % m;
+        } else {
+          if (i === 0 || i === n - 1) continue;
+          pIdx = i - 1;
+          nIdx = i + 1;
+        }
+        const lx = 0.5 * (sx[pIdx] + sx[nIdx]) - sx[i];
+        const ly = 0.5 * (sy[pIdx] + sy[nIdx]) - sy[i];
+        pts[i] = { x: sx[i] + lx * f, y: sy[i] + ly * f };
+      }
+    }
+  }
+}
+
+function isStraight(d, tol) {
+  const n = d.length;
+  const a = d[0], b = d[n - 1];
+  const abx = b.x - a.x, aby = b.y - a.y;
+  const len = Math.hypot(abx, aby);
+  if (len < 1e-9) return false;
+  const inv = 1 / len;
+  for (let i = 1; i < n - 1; i++) {
+    const apx = d[i].x - a.x, apy = d[i].y - a.y;
+    if (Math.abs(abx * apy - aby * apx) * inv > tol) return false;
+  }
+  return true;
+}
+
+function fitWithin(d, s, e, tol) {
+  const sub = d.slice(s, e + 1);
+  const line = fitLine(sub);
+  if (!line) return null;
+  const nx = -line.dir.y, ny = line.dir.x;
+  for (let i = s; i <= e; i++) {
+    const dist = Math.abs((d[i].x - line.c.x) * nx + (d[i].y - line.c.y) * ny);
+    if (dist > tol) return null;
+  }
+  return line;
+}
+
+function sagitta(d, s, e, line) {
+  const cnt = e - s + 1;
+  if (cnt < 4) return 0;
+  const nx = -line.dir.y, ny = line.dir.x;
+  const S = [0, 0, 0, 0, 0];
+  const T = [0, 0, 0];
+  let lo = Infinity, hi = -Infinity;
+  for (let i = s; i <= e; i++) {
+    const qx = d[i].x - line.c.x, qy = d[i].y - line.c.y;
+    const u = qx * line.dir.x + qy * line.dir.y;
+    const v = qx * nx + qy * ny;
+    if (u < lo) lo = u;
+    if (u > hi) hi = u;
+    let up = 1;
+    for (let k = 0; k < 5; k++) {
+      S[k] += up;
+      if (k < 3) T[k] += up * v;
+      up *= u;
+    }
+  }
+  const det3 = (m) =>
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+    m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+    m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  const det = det3([[S[4], S[3], S[2]], [S[3], S[2], S[1]], [S[2], S[1], S[0]]]);
+  if (Math.abs(det) < 1e-12) return 0;
+  const k2 = det3([[T[2], S[3], S[2]], [T[1], S[2], S[1]], [T[0], S[1], S[0]]]) / det;
+  const half = (hi - lo) * 0.5;
+  return Math.abs(k2 * half * half);
+}
+
+function trimRun(d, s0, e0, lt) {
+  let s = s0, e = e0;
+  const q = Math.floor((e - s) / 4);
+  const midLine = fitLine(d.slice(s + q, e - q + 1));
+  if (!midLine) return null;
+  const nx = -midLine.dir.y, ny = midLine.dir.x;
+  const thr = Math.max(0.15 * lt.tol, Math.min(0.5 * lt.tol, 3.0 * midLine.rms));
+  while (s < e && Math.abs((d[s].x - midLine.c.x) * nx + (d[s].y - midLine.c.y) * ny) > thr) s++;
+  while (e > s && Math.abs((d[e].x - midLine.c.x) * nx + (d[e].y - midLine.c.y) * ny) > thr) e--;
+  if (ptDist(d[s], d[e]) < lt.minLen) return null;
+  const line = fitLine(d.slice(s, e + 1));
+  if (!line) return null;
+  return sagitta(d, s, e, line) <= lt.sag ? { s, e, line } : null;
+}
+
+function sharpEnds(d, run, lt, reach, corners) {
+  const len = ptDist(d[run.s], d[run.e]);
+  const need = (24 * lt.tol) / Math.max(1e-6, len);
+  const n = d.length;
+  const turn = (from, step, out, isCorner) => {
+    let j = from;
+    while (j + step >= 0 && j + step < n && ptDist(d[j], d[from]) < len) j += step;
+    if (isCorner && ptDist(d[j], d[from]) < len) return true;
+    const ch = ptSub(d[j], d[from]);
+    if (ptLen(ch) < lt.gap) return false;
+    const dp = Math.max(-1, Math.min(1, ptDot(ptNorm(ch), out)));
+    return Math.acos(dp) >= need;
+  };
+  let fwd = run.line.dir;
+  if (ptDot(ptSub(d[run.e], d[run.s]), fwd) < 0) fwd = ptScale(fwd, -1);
+  return (!reach[1] && turn(run.e, 1, fwd, corners[1])) || (!reach[0] && turn(run.s, -1, ptScale(fwd, -1), corners[0]));
+}
+
+function straightRuns(d, lt, corners) {
+  const n = d.length;
+  const longest = (i) => {
+    let good = i + 1, step = 1;
+    while (good + step < n && fitWithin(d, i, good + step, lt.tol)) {
+      good += step;
+      step *= 2;
+    }
+    let bad = Math.min(good + step, n);
+    while (bad - good > 1) {
+      const mid = (good + bad) >> 1;
+      if (fitWithin(d, i, mid, lt.tol)) good = mid;
+      else bad = mid;
+    }
+    return good;
+  };
+  const reaches = (r) => {
+    const near = (a, b) => {
+      const dist = ptDist(d[a], d[b]);
+      return dist <= lt.gap || (dist < lt.minLen && isStraight(d.slice(Math.min(r.s, a), Math.max(r.e, b) + 1), lt.reach));
+    };
+    return [near(0, r.s), near(r.e, n - 1)];
+  };
+
+  const runs = [];
+  let i = 0;
+  while (i + 2 < n) {
+    let run = trimRun(d, i, longest(i), lt);
+    let from = i;
+    while (run && run.s > from) {
+      from = run.s;
+      run = trimRun(d, from, longest(from), lt);
+    }
+    if (run) {
+      const rc = reaches(run);
+      if ((rc[0] && rc[1]) || sharpEnds(d, run, lt, rc, corners)) {
+        i = Math.max(i + 1, run.e);
+        runs.push(run);
+        continue;
+      }
+    }
+    i++;
+  }
+
+  let k = 1;
+  while (k < runs.length) {
+    const prev = runs[k - 1], cur = runs[k];
+    if (ptDist(d[prev.e], d[cur.s]) <= lt.gap) {
+      const joined = fitWithin(d, prev.s, cur.e, lt.tol);
+      if (joined && sagitta(d, prev.s, cur.e, joined) <= lt.sag) {
+        runs[k - 1] = { s: prev.s, e: cur.e, line: joined };
+        runs.splice(k, 1);
+        continue;
+      }
+    }
+    k++;
+  }
+  if (runs.length) {
+    if (reaches(runs[0])[0]) runs[0].s = 0;
+    if (reaches(runs[runs.length - 1])[1]) runs[runs.length - 1].e = n - 1;
+  }
+  return runs;
+}
+
+function placeLines(pts, breaks, sharp, closed, closedSmooth, lt) {
+  const m = pts.length;
+  if (closedSmooth) {
+    const found = straightRuns(pts, lt, [false, false]);
+    let best = null;
+    for (const r of found) {
+      if (r.s > 0 && (!best || (r.e - r.s) > (best.e - best.s))) best = r;
+    }
+    if (best) {
+      const rot = pts.slice(best.s, m - 1).concat(pts.slice(0, best.s));
+      rot.push(rot[0]);
+      pts.length = 0;
+      for (const p of rot) pts.push(p);
+    }
+  }
+  const runs = [];
+  const lines = [];
+  for (let bi = 0; bi + 1 < breaks.length; bi++) {
+    const a = breaks[bi], b = breaks[bi + 1];
+    if (b - a < 2) continue;
+    const d = pts.slice(a, b + 1);
+    let found;
+    if (isStraight(d, lt.reach)) {
+      const fl = fitLine(d);
+      found = fl ? [{ s: 0, e: b - a, line: fl }] : [];
+    } else {
+      found = straightRuns(d, lt, [sharp[a], sharp[b]]);
+    }
+    for (const f of found) {
+      const s = a + f.s, e = a + f.e;
+      const { c, dir } = f.line;
+      for (const idx of [s, e]) {
+        const isEnd = (idx === a || idx === b) && !closedSmooth;
+        if (isEnd && !sharp[idx]) continue;
+        let other = null;
+        if (runs.length && runs[runs.length - 1][1] === idx) other = lines[lines.length - 1];
+        else if (closed && idx === m - 1 && runs.length && runs[0][0] === 0) other = lines[0];
+        let q;
+        if (other) {
+          const ix = lineIntersect(other.c, other.dir, c, dir);
+          q = (ix && ptDist(ix, pts[idx]) <= 2 * lt.gap) ? ix : pts[idx];
+        } else if (isEnd) {
+          continue;
+        } else {
+          q = ptAdd(c, ptScale(dir, ptDot(ptSub(pts[idx], c), dir)));
+        }
+        pts[idx] = q;
+        if (closed && (idx === 0 || idx === m - 1)) { pts[0] = q; pts[m - 1] = q; }
+      }
+      runs.push([s, e]);
+      lines.push(f.line);
+    }
+  }
+  for (const [s, e] of runs) { breaks.push(s, e); }
+  breaks.sort((a, b) => a - b);
+  for (let i = breaks.length - 1; i > 0; i--) {
+    if (breaks[i] === breaks[i - 1]) breaks.splice(i, 1);
+  }
+  return runs;
+}
+
+/** 精确正圆检测（仅用于无角点闭合环：圆点、眼珠、圆形图标外框，4 段三次贝塞尔零抖动） */
+function tryFitExactCircle(pts, tol) {
+  const m = pts.length - 1; // pts[m] === pts[0]
+  if (m < 14) return null;
+  let cx = 0, cy = 0;
+  for (let i = 0; i < m; i++) { cx += pts[i].x; cy += pts[i].y; }
+  cx /= m; cy /= m;
+
+  // 2 步 Kasa/代数精修圆心，消除非均匀采样偏移
+  for (let it = 0; it < 2; it++) {
+    let meanR = 0;
+    for (let i = 0; i < m; i++) meanR += Math.hypot(pts[i].x - cx, pts[i].y - cy);
+    meanR /= m;
+    if (meanR < 2.2) return null;
+    let dxSum = 0, dySum = 0;
+    for (let i = 0; i < m; i++) {
+      const dx = pts[i].x - cx, dy = pts[i].y - cy;
+      const r = Math.hypot(dx, dy) || 1e-9;
+      dxSum += (dx / r) * (r - meanR);
+      dySum += (dy / r) * (r - meanR);
+    }
+    cx += dxSum / m;
+    cy += dySum / m;
+  }
+
+  let rSum = 0;
+  for (let i = 0; i < m; i++) rSum += Math.hypot(pts[i].x - cx, pts[i].y - cy);
+  const R = rSum / m;
+  if (R < 2.5) return null;
+
+  const maxErr = Math.max(0.28, tol * 0.6);
+  let area2 = 0;
+  for (let i = 0; i < m; i++) {
+    const p = pts[i], q = pts[(i + 1) % m];
+    const r = Math.hypot(p.x - cx, p.y - cy);
+    if (Math.abs(r - R) > maxErr) return null;
+    area2 += p.x * q.y - q.x * p.y;
+  }
+
+  // 确认保持原环绕方向（area2 < 0 对应外轮廓，area2 > 0 对应孔洞）
+  const k = R * KAPPA;
+  const pE = { x: cx + R, y: cy };
+  const pS = { x: cx, y: cy + R };
+  const pW = { x: cx - R, y: cy };
+  const pN = { x: cx, y: cy - R };
+
+  if (area2 >= 0) {
+    // y 向下坐标系顺时针：E -> S -> W -> N -> E
+    return {
+      start: pE,
+      segs: [
+        { type: 'C', c1: { x: cx + R, y: cy + k }, c2: { x: cx + k, y: cy + R }, end: pS },
+        { type: 'C', c1: { x: cx - k, y: cy + R }, c2: { x: cx - R, y: cy + k }, end: pW },
+        { type: 'C', c1: { x: cx - R, y: cy - k }, c2: { x: cx - k, y: cy - R }, end: pN },
+        { type: 'C', c1: { x: cx + k, y: cy - R }, c2: { x: cx + R, y: cy - k }, end: pE }
+      ]
+    };
+  }
+  // 逆时针：E -> N -> W -> S -> E
+  return {
+    start: pE,
+    segs: [
+      { type: 'C', c1: { x: cx + R, y: cy - k }, c2: { x: cx + k, y: cy - R }, end: pN },
+      { type: 'C', c1: { x: cx - k, y: cy - R }, c2: { x: cx - R, y: cy - k }, end: pW },
+      { type: 'C', c1: { x: cx - R, y: cy + k }, c2: { x: cx - k, y: cy + R }, end: pS },
+      { type: 'C', c1: { x: cx + k, y: cy + R }, c2: { x: cx + R, y: cy + k }, end: pE }
+    ]
+  };
+}
+
+function simplifyLinesRDP(d, tol, out) {
+  const keep = [];
+  const rec = (a, b) => {
+    const pa = d[a], pb = d[b];
+    const abx = pb.x - pa.x, aby = pb.y - pa.y;
+    const len = Math.max(1e-9, Math.hypot(abx, aby));
+    let bestD = 0, bestI = a;
+    for (let i = a + 1; i < b; i++) {
+      const dist = Math.abs(abx * (d[i].y - pa.y) - aby * (d[i].x - pa.x)) / len;
+      if (dist > bestD) { bestD = dist; bestI = i; }
+    }
+    if (bestD > tol) {
+      rec(a, bestI);
+      keep.push(bestI);
+      rec(bestI, b);
+    }
+  };
+  rec(0, d.length - 1);
+  for (const idx of keep) out.push({ type: 'L', end: d[idx] });
+  out.push({ type: 'L', end: d[d.length - 1] });
+}
+
+function chordParams(d, first, last) {
+  const len = last - first + 1;
+  const u = new Float64Array(len);
+  for (let i = first + 1; i <= last; i++) {
+    u[i - first] = u[i - first - 1] + ptDist(d[i], d[i - 1]);
+  }
+  const total = u[len - 1];
+  if (total > 0) {
+    const inv = 1 / total;
+    for (let i = 1; i < len; i++) u[i] *= inv;
+  }
+  return u;
+}
+
+function generateBezier(d, first, last, u, t1, t2) {
+  const p0 = d[first], p3 = d[last];
+  let c00 = 0, c01 = 0, c11 = 0, x0 = 0, x1 = 0;
+  const n = last - first + 1;
+  for (let i = 0; i < n; i++) {
+    const t = u[i], s = 1 - t;
+    const b0 = s * s * s;
+    const b1 = 3 * t * s * s;
+    const b2 = 3 * t * t * s;
+    const b3 = t * t * t;
+    const a1x = t1.x * b1, a1y = t1.y * b1;
+    const a2x = t2.x * b2, a2y = t2.y * b2;
+    c00 += a1x * a1x + a1y * a1y;
+    c01 += a1x * a2x + a1y * a2y;
+    c11 += a2x * a2x + a2y * a2y;
+    const b01 = b0 + b1, b23 = b2 + b3;
+    const tx = d[first + i].x - (p0.x * b01 + p3.x * b23);
+    const ty = d[first + i].y - (p0.y * b01 + p3.y * b23);
+    x0 += a1x * tx + a1y * ty;
+    x1 += a2x * tx + a2y * ty;
+  }
+  const det = c00 * c11 - c01 * c01;
+  let al = 0, ar = 0;
+  if (Math.abs(det) > 1e-12) {
+    al = (x0 * c11 - x1 * c01) / det;
+    ar = (c00 * x1 - c01 * x0) / det;
+  }
+  const segLen = ptDist(p0, p3);
+  const eps = 1e-6 * segLen;
+  if (al < eps || ar < eps) { al = segLen / 3; ar = al; }
+  return [p0, { x: p0.x + t1.x * al, y: p0.y + t1.y * al }, { x: p3.x + t2.x * ar, y: p3.y + t2.y * ar }, p3];
+}
+
+function maxFitError(d, first, last, bez, u) {
+  let maxD2 = 0;
+  let split = first + ((last - first + 1) >> 1);
+  for (let i = first + 1; i < last; i++) {
+    const p = bezierAt(bez[0], bez[1], bez[2], bez[3], u[i - first]);
+    const dx = p.x - d[i].x, dy = p.y - d[i].y;
+    const dd = dx * dx + dy * dy;
+    if (dd >= maxD2) { maxD2 = dd; split = i; }
+  }
+  return { maxD2, split };
+}
+
+function reparameterize(d, first, last, u, q) {
+  const q10 = ptScale(ptSub(q[1], q[0]), 3);
+  const q11 = ptScale(ptSub(q[2], q[1]), 3);
+  const q12 = ptScale(ptSub(q[3], q[2]), 3);
+  const q20 = ptScale(ptSub(q11, q10), 2);
+  const q21 = ptScale(ptSub(q12, q11), 2);
+
+  for (let i = first; i <= last; i++) {
+    const ui = u[i - first];
+    const s = 1 - ui;
+    const qu = bezierAt(q[0], q[1], q[2], q[3], ui);
+    const q1x = q10.x * s * s + q11.x * 2 * s * ui + q12.x * ui * ui;
+    const q1y = q10.y * s * s + q11.y * 2 * s * ui + q12.y * ui * ui;
+    const q2x = q20.x * s + q21.x * ui;
+    const q2y = q20.y * s + q21.y * ui;
+    const dx = qu.x - d[i].x, dy = qu.y - d[i].y;
+    const num = dx * q1x + dy * q1y;
+    const den = q1x * q1x + q1y * q1y + dx * q2x + dy * q2y;
+    if (Math.abs(den) >= 1e-12) {
+      const nu = ui - num / den;
+      u[i - first] = nu < 0 ? 0 : nu > 1 ? 1 : nu;
+    }
+  }
+}
+
+function fitCubic(d, first, last, t1, t2, err2, out, depth) {
+  const n = last - first + 1;
+  if (n <= 2 || depth > 24) {
+    const dist = ptDist(d[first], d[last]) / 3;
+    out.push({
+      type: 'C',
+      c1: ptAdd(d[first], ptScale(t1, dist)),
+      c2: ptAdd(d[last], ptScale(t2, dist)),
+      end: d[last]
+    });
+    return;
+  }
+  const u = chordParams(d, first, last);
+  let bez = generateBezier(d, first, last, u, t1, t2);
+  let r = maxFitError(d, first, last, bez, u);
+  if (r.maxD2 < err2) {
+    out.push({ type: 'C', c1: bez[1], c2: bez[2], end: bez[3] });
+    return;
+  }
+  if (r.maxD2 < err2 * 16) {
+    for (let it = 0; it < 6; it++) {
+      reparameterize(d, first, last, u, bez);
+      bez = generateBezier(d, first, last, u, t1, t2);
+      r = maxFitError(d, first, last, bez, u);
+      if (r.maxD2 < err2) {
+        out.push({ type: 'C', c1: bez[1], c2: bez[2], end: bez[3] });
+        return;
+      }
+    }
+  }
+  const split = Math.max(first + 1, Math.min(last - 1, r.split));
+  const tc = ptNorm(ptSub(d[split - 1], d[split + 1]));
+  fitCubic(d, first, split, t1, tc, err2, out, depth + 1);
+  fitCubic(d, split, last, ptScale(tc, -1), t2, err2, out, depth + 1);
+}
+
+function straightenCubics(segs, fromIdx, startPt, eps) {
+  let prev = startPt;
+  for (let i = fromIdx; i < segs.length; i++) {
+    const s = segs[i];
+    if (s.type === 'C') {
+      const chx = s.end.x - prev.x, chy = s.end.y - prev.y;
+      const len = Math.hypot(chx, chy);
+      if (len > 1e-9) {
+        const inv = 1 / len, inv2 = inv * inv;
+        const okPt = (p) => {
+          const vx = p.x - prev.x, vy = p.y - prev.y;
+          const off = Math.abs(chx * vy - chy * vx) * inv;
+          const t = (vx * chx + vy * chy) * inv2;
+          return off <= eps && t >= -0.01 && t <= 1.01;
+        };
+        if (okPt(s.c1) && okPt(s.c2)) {
+          segs[i] = { type: 'L', end: s.end };
+        }
+      }
+    }
+    prev = segs[i].end;
+  }
+}
+
+function fitPolyline(chain, p, snapper) {
+  const closed = chain.closed;
+  const n = chain.xs.length;
+  const grid = new Array(n);
+  for (let i = 0; i < n; i++) grid[i] = { x: chain.xs[i], y: chain.ys[i] };
+
+  if (!closed && n <= 2) {
+    return { start: grid[0], segs: [{ type: 'L', end: grid[n - 1] }] };
+  }
+
+  const found = detectCorners(grid, closed, p.cornerAngleDeg, p.cornerSpan);
+  const looseSet = new Set();
+  let corners = [];
+  for (const c of found) {
+    corners.push(c.idx);
+    if (c.deg > p.cornerAngleDeg) looseSet.add(c.idx);
+  }
+
+  let snapped = grid.map(pt => ({ x: pt.x, y: pt.y }));
+  if (snapper) {
+    const runSnap = (cList) => {
+      const margin = Math.max(1, Math.floor(p.cornerSpan / 3));
+      const keep = new Uint8Array(n);
+      for (const c of cList) {
+        for (let o = -margin; o <= margin; o++) {
+          const j = closed ? (((c + o) % n) + n) % n : c + o;
+          if (j >= 0 && j < n) keep[j] = 1;
+        }
+      }
+      const copy = grid.map(pt => ({ x: pt.x, y: pt.y }));
+      snapper.snap(chain, copy, keep);
+      return copy;
+    };
+    snapped = runSnap(corners);
+    if (looseSet.size > 0) {
+      const cosThr = Math.cos(p.cornerAngleDeg * Math.PI / 180);
+      const all = corners.slice();
+      corners = corners.filter((c) => {
+        if (!looseSet.has(c)) return true;
+        const ci = all.indexOf(c);
+        const arms = cornerArms(snapped, closed, all, ci, p.cornerSpan);
+        if (!arms) return false;
+        const [la, lb] = arms;
+        if (la.rms > 0.45 || lb.rms > 0.45) return false;
+        const outDir = (c0, dir) => ptDot(dir, ptSub(c0, snapped[c])) < 0 ? ptScale(dir, -1) : dir;
+        return ptDot(outDir(la.c, la.dir), outDir(lb.c, lb.dir)) >= cosThr;
+      });
+      if (corners.length < all.length) snapped = runSnap(corners);
+    }
+  } else {
+    corners = corners.filter(c => !looseSet.has(c));
+  }
+
+  const raw = corners.length ? sharpenCorners(snapped, closed, corners, p.cornerSpan) : snapped;
+
+  let pts, closedSmooth;
+  if (closed) {
+    const start = corners.length ? corners[0] : 0;
+    pts = raw.slice(start).concat(raw.slice(0, start));
+    corners = corners.map(c => (c + n - start) % n);
+    pts.push({ x: pts[0].x, y: pts[0].y });
+    closedSmooth = corners.length === 0;
+  } else {
+    pts = raw.slice();
+    closedSmooth = false;
+  }
+
+  const m = pts.length;
+  const fixed = new Uint8Array(m);
+  fixed[0] = 1; fixed[m - 1] = 1;
+  for (const c of corners) fixed[c] = 1;
+  if (closedSmooth) { fixed[0] = 0; fixed[m - 1] = 0; }
+
+  taubinSmooth(pts, fixed, closedSmooth, p.smoothPasses);
+  if (closedSmooth) pts[m - 1] = { x: pts[0].x, y: pts[0].y };
+
+  // 正圆检测：无角点闭合环若在误差内为正圆，直接用 4 段精确圆弧拟合
+  if (closedSmooth && p.curves === 'curves' && p.fitCircles) {
+    const circle = tryFitExactCircle(pts, p.fitTolerance);
+    if (circle) return circle;
+  }
+
+  let breaks = [];
+  if (closedSmooth) {
+    breaks = [0, m - 1];
+  } else {
+    for (let i = 0; i < m; i++) if (fixed[i]) breaks.push(i);
+  }
+
+  const tol2 = p.fitTolerance * p.fitTolerance;
+  const straightTol = Math.max(p.fitTolerance * 0.75, snapper ? (0.15 * p.cornerSpan / 4) : 0);
+
+  let runs = [];
+  if (p.cleanLines && p.curves === 'curves') {
+    const sharp = new Uint8Array(m);
+    for (const c of corners) sharp[c] = 1;
+    if (closed && !closedSmooth) sharp[m - 1] = 1;
+    const up = p.cornerSpan / 4;
+    const ltol = Math.max(0.2 * up, 0.6 * p.fitTolerance);
+    runs = placeLines(pts, breaks, sharp, closed, closedSmooth, {
+      tol: ltol, sag: 0.4 * ltol, minLen: 6 * up, gap: 1.5 * up, reach: straightTol
+    });
+  }
+
+  const findRunFrom = (idx) => runs.find(r => r[0] === idx);
+  const findRunTo = (idx) => runs.find(r => r[1] === idx);
+
+  const segs = [];
+  for (let bi = 0; bi + 1 < breaks.length; bi++) {
+    const a = breaks[bi], b = breaks[bi + 1];
+    const d = pts.slice(a, b + 1);
+    const rf = findRunFrom(a);
+    if (d.length <= 2 || (rf && rf[1] === b) || isStraight(d, straightTol)) {
+      segs.push({ type: 'L', end: d[d.length - 1] });
+      continue;
+    }
+    if (p.curves === 'lines') {
+      simplifyLinesRDP(d, p.fitTolerance, segs);
+      continue;
+    }
+    const seam = ptNorm(ptSub(pts[1], pts[m - 2]));
+    const leftT = ptNorm(ptSub(d[Math.min(3, d.length - 1)], d[0]));
+    const rightT = ptNorm(ptSub(d[d.length - 1 - Math.min(3, d.length - 1)], d[d.length - 1]));
+    let t1 = (closedSmooth && a === 0) ? seam : leftT;
+    let t2 = (closedSmooth && b === m - 1) ? ptScale(seam, -1) : rightT;
+
+    const rt = findRunTo(a);
+    if (rt) t1 = ptNorm(ptSub(pts[a], pts[rt[0]]));
+    const nextIdx = (closedSmooth && b === m - 1) ? 0 : b;
+    const rfn = findRunFrom(nextIdx);
+    if (rfn) t2 = ptNorm(ptSub(pts[nextIdx], pts[rfn[1]]));
+
+    const fromIdx = segs.length;
+    fitCubic(d, 0, d.length - 1, t1, t2, tol2, segs, 0);
+    straightenCubics(segs, fromIdx, d[0], p.fitTolerance * 0.08);
+  }
+
+  return { start: pts[0], segs };
+}
+
+/* ==================== 8. 双向复用共享链组装与 SVG 导出 ==================== */
+
+function reverseCurve(curve) {
+  const { start, segs } = curve;
+  const end = segs.length ? segs[segs.length - 1].end : start;
+  const out = new Array(segs.length);
+  for (let i = segs.length - 1, j = 0; i >= 0; i--, j++) {
+    const target = i === 0 ? start : segs[i - 1].end;
+    const s = segs[i];
+    out[j] = s.type === 'L'
+      ? { type: 'L', end: target }
+      : { type: 'C', c1: s.c2, c2: s.c1, end: target };
+  }
+  return { start: end, segs: out };
+}
+
+function chainEndpoints(c, rev) {
+  const n = c.xs.length;
+  const ax = c.xs[0], ay = c.ys[0], bx = c.xs[n - 1], by = c.ys[n - 1];
+  return rev ? [bx, by, ax, ay] : [ax, ay, bx, by];
+}
+
+function chainDirs(c, rev) {
+  const n = c.xs.length;
+  if (!rev) {
+    return [
+      dirFromDelta(c.xs[1] - c.xs[0], c.ys[1] - c.ys[0]),
+      dirFromDelta(c.xs[n - 1] - c.xs[n - 2], c.ys[n - 1] - c.ys[n - 2])
+    ];
+  }
+  return [
+    dirFromDelta(c.xs[n - 2] - c.xs[n - 1], c.ys[n - 2] - c.ys[n - 1]),
+    dirFromDelta(c.xs[0] - c.xs[1], c.ys[0] - c.ys[1])
+  ];
+}
+
+function linkLoops(graph, list) {
+  const loops = [];
+  const used = new Uint8Array(list.length);
+  const byStart = new Map();
+  const vKey = (x, y) => x * 131072 + y;
+
+  for (let k = 0; k < list.length; k++) {
+    const u = list[k];
+    const c = graph.chains[u.chain];
+    if (c.closed) {
+      used[k] = 1;
+      loops.push([u]);
+    } else {
+      const ep = chainEndpoints(c, u.rev);
+      const key = vKey(ep[0], ep[1]);
+      let arr = byStart.get(key);
+      if (!arr) { arr = []; byStart.set(key, arr); }
+      arr.push(k);
+    }
+  }
+
+  for (let k0 = 0; k0 < list.length; k0++) {
+    if (used[k0]) continue;
+    used[k0] = 1;
+    const ep0 = chainEndpoints(graph.chains[list[k0].chain], list[k0].rev);
+    const startX = ep0[0], startY = ep0[1];
+    const lp = [list[k0]];
+    let cur = k0;
+
+    for (;;) {
+      const ep = chainEndpoints(graph.chains[list[cur].chain], list[cur].rev);
+      const endX = ep[2], endY = ep[3];
+      const inDir = chainDirs(graph.chains[list[cur].chain], list[cur].rev)[1];
+      const raw = byStart.get(vKey(endX, endY)) || [];
+      const cands = [];
+      for (const k of raw) if (!used[k]) cands.push(k);
+      if (!cands.length) break;
+
+      const rank = (k) => {
+        const outDir = chainDirs(graph.chains[list[k].chain], list[k].rev)[0];
+        if (outDir === DIR_LEFT[inDir]) return 0;
+        if (outDir === inDir) return 1;
+        return 2;
+      };
+
+      let next = cands[0], bestR = rank(cands[0]);
+      for (let i = 1; i < cands.length; i++) {
+        const r = rank(cands[i]);
+        if (r < bestR) { bestR = r; next = cands[i]; }
+      }
+      if (endX === startX && endY === startY && rank(k0) <= bestR) break;
+      used[next] = 1;
+      lp.push(list[next]);
+      cur = next;
+    }
+    loops.push(lp);
+  }
+  return loops;
+}
+
+function loopGridArea(graph, lp) {
+  let a = 0;
+  for (const u of lp) {
+    const c = graph.chains[u.chain];
+    const n = c.xs.length;
+    if (!u.rev) {
+      for (let i = 0; i < n - 1; i++) a += c.xs[i] * c.ys[i + 1] - c.xs[i + 1] * c.ys[i];
+      if (c.closed) a += c.xs[n - 1] * c.ys[0] - c.xs[0] * c.ys[n - 1];
+    } else {
+      if (c.closed) a += c.xs[0] * c.ys[n - 1] - c.xs[n - 1] * c.ys[0];
+      for (let i = n - 1; i > 0; i--) a += c.xs[i] * c.ys[i - 1] - c.xs[i - 1] * c.ys[i];
+    }
+  }
+  return a;
+}
+
+/**
+ * 检查孔洞内部像素：
+ * - hasTransparent：孔内包含透明像素（叠层模式下必须保留该孔，否则底色会挡住透明区）
+ * - samplePixel：孔内首个不透明像素索引（用于判断该孔所属内部区域的绘制顺序）
+ */
+function inspectHoleInterior(seg, graph, lp) {
+  const rows = new Map();
+  for (const u of lp) {
+    const c = graph.chains[u.chain];
+    const n = c.xs.length;
+    const count = c.closed ? n : n - 1;
+    for (let i = 0; i < count; i++) {
+      const ni = (i + 1) % n;
+      if (c.xs[i] === c.xs[ni]) {
+        const y = Math.min(c.ys[i], c.ys[ni]);
+        let arr = rows.get(y);
+        if (!arr) { arr = []; rows.set(y, arr); }
+        arr.push(c.xs[i]);
+      }
+    }
+  }
+  let hasTransparent = false;
+  let samplePt = null;
+  for (const [y, xs] of rows.entries()) {
+    xs.sort((a, b) => a - b);
+    const row = y * seg.width;
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      for (let x = xs[i]; x < xs[i + 1]; x++) {
+        const p = row + x;
+        if (seg.palette[seg.labels[p]].transparent) {
+          hasTransparent = true;
+        } else if (!samplePt) {
+          samplePt = { x: x + 0.5, y: y + 0.5, label: seg.labels[p] };
+        }
+        if (hasTransparent && samplePt) return { hasTransparent, samplePt };
+      }
+    }
+  }
+  return { hasTransparent, samplePt };
+}
+
+function buildPath(curves, lp) {
+  let start = null;
+  const segs = [];
+  for (const u of lp) {
+    const part = u.rev ? reverseCurve(curves[u.chain]) : curves[u.chain];
+    if (!start) start = part.start;
+    for (let i = 0; i < part.segs.length; i++) segs.push(part.segs[i]);
+  }
+  return { start: start || { x: 0, y: 0 }, segs };
+}
+
+function scalePath(path, invScale) {
+  if (invScale === 1) return path;
+  return {
+    start: { x: path.start.x * invScale, y: path.start.y * invScale },
+    segs: path.segs.map(s => s.type === 'L'
+      ? { type: 'L', end: { x: s.end.x * invScale, y: s.end.y * invScale } }
+      : {
+          type: 'C',
+          c1: { x: s.c1.x * invScale, y: s.c1.y * invScale },
+          c2: { x: s.c2.x * invScale, y: s.c2.y * invScale },
+          end: { x: s.end.x * invScale, y: s.end.y * invScale }
+        })
+  };
+}
+
+function pathBboxArea(path) {
+  let minX = path.start.x, maxX = path.start.x, minY = path.start.y, maxY = path.start.y;
+  const grow = (p) => {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  };
+  for (const s of path.segs) {
+    if (s.type === 'C') { grow(s.c1); grow(s.c2); }
+    grow(s.end);
+  }
+  return (maxX - minX) * (maxY - minY);
+}
+
+function flattenPath(path, tol = 0.5) {
+  const out = [path.start];
+  let prev = path.start;
+  for (const s of path.segs) {
+    if (s.type === 'L') {
+      out.push(s.end);
+    } else {
+      const est = ptDist(prev, s.c1) + ptDist(s.c1, s.c2) + ptDist(s.c2, s.end);
+      const n = Math.max(1, Math.min(48, Math.ceil(Math.sqrt(est / Math.max(0.01, tol)) * 2)));
+      for (let i = 1; i <= n; i++) out.push(bezierAt(prev, s.c1, s.c2, s.end, i / n));
+    }
+    prev = s.end;
+  }
+  if (out.length > 1 && ptDist(out[out.length - 1], out[0]) < 1e-9) out.pop();
+  return out;
+}
+
+function pointInPoly(poly, p) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function assembleVectorImage(seg, graph, curves, outW, outH) {
+  const areas = new Uint32Array(seg.palette.length);
+  for (let i = 0; i < seg.labels.length; i++) areas[seg.labels[i]]++;
+
+  let anyTrans = false;
+  for (let i = 0; i < seg.palette.length; i++) {
+    if (seg.palette[i].transparent && areas[i] > 0) { anyTrans = true; break; }
+  }
+
+  const uses = Array.from({ length: seg.palette.length }, () => []);
+  for (let i = 0; i < graph.chains.length; i++) {
+    const c = graph.chains[i];
+    if (c.left !== OUTSIDE) uses[c.left].push({ chain: i, rev: false });
+    if (c.right !== OUTSIDE) uses[c.right].push({ chain: i, rev: true });
+  }
+
+  const invScale = 1 / Math.max(1, seg.scale || 1);
+  const shapes = [];
+  for (let label = 0; label < uses.length; label++) {
+    const entry = seg.palette[label];
+    if (entry.transparent || !uses[label].length) continue;
+    const loops = linkLoops(graph, uses[label]);
+    const outers = [], holes = [], holeInfo = [];
+    for (const lp of loops) {
+      const gArea = loopGridArea(graph, lp);
+      const path = scalePath(buildPath(curves, lp), invScale);
+      if (gArea < 0) {
+        outers.push(path);
+      } else {
+        holes.push(path);
+        const info = inspectHoleInterior(seg, graph, lp);
+        holeInfo.push({
+          isTrans: anyTrans && info.hasTransparent,
+          sample: info.samplePt ? { x: info.samplePt.x * invScale, y: info.samplePt.y * invScale, label: info.samplePt.label } : null
+        });
+      }
+    }
+    shapes.push({
+      rgb: entry.rgb,
+      alpha: entry.alpha,
+      label,
+      outers,
+      holes,
+      holeInfo,
+      area: areas[label]
+    });
+  }
+  shapes.sort((a, b) => b.area - a.area);
+  return { width: outW, height: outH, shapes };
+}
+
+function formatNum(v, precision = 2) {
+  const factor = precision === 1 ? 10 : precision === 3 ? 1000 : 100;
+  const r = Math.round(v * factor) / factor;
+  if (Object.is(r, -0) || r === 0) return '0';
+  return String(r);
+}
+
+function pathsToD(paths, precision = 2) {
+  const parts = [];
+  for (const p of paths) {
+    parts.push('M' + formatNum(p.start.x, precision) + ' ' + formatNum(p.start.y, precision));
+    for (const s of p.segs) {
+      if (s.type === 'L') {
+        parts.push('L' + formatNum(s.end.x, precision) + ' ' + formatNum(s.end.y, precision));
+      } else {
+        parts.push(
+          'C' + formatNum(s.c1.x, precision) + ' ' + formatNum(s.c1.y, precision) +
+          ' ' + formatNum(s.c2.x, precision) + ' ' + formatNum(s.c2.y, precision) +
+          ' ' + formatNum(s.end.x, precision) + ' ' + formatNum(s.end.y, precision)
+        );
+      }
+    }
+    parts.push('Z');
+  }
+  return parts.join('');
+}
+
+function vectorImageToSvg(img, opts = {}) {
+  const layout = opts.layout === 'stacked' ? 'stacked' : 'cutout';
+  const groupByColor = opts.groupByColor !== false;
+  const precision = opts.precision ?? 2;
+  const strokeWidth = Number(opts.strokeWidth || 0);
+
+  const items = [];
+  if (layout === 'cutout' && groupByColor) {
+    for (const s of img.shapes) {
+      items.push({ rgb: s.rgb, alpha: s.alpha, paths: s.outers.concat(s.holes) });
+    }
+  } else {
+    // 预计算全部外轮廓的展平多边形与包围盒面积，便于叠层模式精确判定孔洞安全省略条件
+    const shapeMeta = img.shapes.map(s => ({
+      s,
+      flats: s.outers.map(o => flattenPath(o, 0.5)),
+      bboxes: s.outers.map(o => pathBboxArea(o))
+    }));
+    const metaByLabel = new Map();
+    for (const m of shapeMeta) metaByLabel.set(m.s.label, m);
+
+    const loose = [];
+    for (const m of shapeMeta) {
+      const { s, flats, bboxes } = m;
+      const holesOf = s.outers.map(() => []);
+      for (let hi = 0; hi < s.holes.length; hi++) {
+        const h = s.holes[hi];
+        const hInfo = s.holeInfo[hi];
+        const probe = flattenPath(h, 0.5);
+        if (!probe.length) continue;
+        const p = probe.length > 1
+          ? { x: (probe[0].x + probe[1].x) * 0.5, y: (probe[0].y + probe[1].y) * 0.5 }
+          : probe[0];
+        let owner = -1, bestArea = Infinity;
+        for (let oi = 0; oi < s.outers.length; oi++) {
+          if (bboxes[oi] < bestArea && pointInPoly(flats[oi], p)) {
+            bestArea = bboxes[oi];
+            owner = oi;
+          }
+        }
+        if (owner < 0) continue;
+
+        if (layout === 'stacked') {
+          // 叠层安全准则：只有当孔洞不含透明区，且孔内真实色块将在本外轮廓**之后**绘制
+          // （即孔内所属外轮廓的 bbox 严格小于本外轮廓 bbox）时，才可安全填实该孔；
+          // 否则（例如浮在大底色/人脸上的眼眶环、字母 O 内部）必须保留孔洞，绝不误盖！
+          let safeToOmit = false;
+          if (!hInfo.isTrans && hInfo.sample) {
+            const innerMeta = metaByLabel.get(hInfo.sample.label);
+            if (innerMeta) {
+              let innerOwnerArea = Infinity;
+              for (let j = 0; j < innerMeta.s.outers.length; j++) {
+                if (innerMeta.bboxes[j] < innerOwnerArea && pointInPoly(innerMeta.flats[j], hInfo.sample)) {
+                  innerOwnerArea = innerMeta.bboxes[j];
+                }
+              }
+              if (innerOwnerArea < bboxes[owner]) safeToOmit = true;
+            }
+          }
+          if (safeToOmit) continue;
+        }
+        holesOf[owner].push(h);
+      }
+      for (let oi = 0; oi < s.outers.length; oi++) {
+        loose.push({ area: bboxes[oi], rgb: s.rgb, alpha: s.alpha, paths: [s.outers[oi], ...holesOf[oi]] });
+      }
+    }
+    if (layout === 'stacked') loose.sort((a, b) => b.area - a.area);
+    for (const l of loose) items.push(l);
+  }
+
+  const lines = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${img.width}" height="${img.height}" viewBox="0 0 ${img.width} ${img.height}">`
+  ];
+  for (const it of items) {
+    const hex = rgbToHex(it.rgb);
+    const strokeAttr = strokeWidth > 0
+      ? ` stroke="${hex}" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
+      : '';
+    const opAttr = it.alpha < 255 ? ` opacity="${formatNum(it.alpha / 255, 2)}"` : '';
+    lines.push(`<path fill="${hex}" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD(it.paths, precision)}"/>`);
+  }
+  lines.push('</svg>');
+  return lines.join('\n');
+}
+
+/* ==================== 9. 对外统一入口（含参数推演与协作式让帧） ==================== */
+
+function deriveParams(w, h, upscale, opts) {
+  const kind = opts.kind || 'art_blended';
+  const quality = opts.quality || 'medium';
+  const up = Math.max(1, upscale);
+  const scale = Math.sqrt(Math.max(1, (w * h) / (500 * 500)));
+
+  let area, tol, smooth;
+  if (kind === 'photo') {
+    if (quality === 'high') { area = 6; tol = 0.6; smooth = 2; }
+    else if (quality === 'low') { area = 60; tol = 1.4; smooth = 4; }
+    else { area = 20; tol = 0.9; smooth = 3; }
+  } else {
+    if (quality === 'high') { area = 3.5; tol = 0.42; smooth = 2.5; }
+    else if (quality === 'low') { area = 24; tol = 1.05; smooth = 4.5; }
+    else { area = 9; tol = 0.62; smooth = 3.2; }
+  }
+
+  if (kind === 'art_flat') { area *= 0.5; tol *= 1.8; smooth += 1; }
+
+  const size = Math.max(w, h);
+  const small = Math.max(0.35, Math.min(1.0, size / 256));
+  const tolScale = Math.max(0.15, Math.min(6.0, Number(opts.toleranceScale ?? 1.0)));
+  const smoothScale = Math.max(0, Math.min(4.0, Number(opts.smoothing ?? 1.0)));
+  const finalTol = Math.max(0.08, opts.tolerance > 0 ? Number(opts.tolerance) : tol * small * tolScale);
+  const finalArea = opts.minArea > 0 ? Number(opts.minArea) : area * scale;
+
+  const aaRejection = opts.aaRejection || (kind === 'art_flat' ? 'none' : kind === 'photo' ? 'aggressive' : 'moderate');
+  const modeFilterPasses = aaRejection === 'none' ? 0 : aaRejection === 'aggressive' ? 2 : 1;
+
+  const aaEngine = opts.aaEngine !== undefined ? !!opts.aaEngine : (kind !== 'art_flat');
+  const detectCornersOn = opts.detectCorners !== false;
+  const cornerAngleDeg = detectCornersOn
+    ? Math.max(60, Math.min(175, Number(opts.cornerAngle ?? 120)))
+    : 0;
+
+  return {
+    minRegionArea: Math.max(1, Math.round(finalArea * up * up)),
+    modeFilterPasses,
+    smoothPasses: Math.max(0, Math.round(smooth * smoothScale * up * up)),
+    fitTolerance: finalTol * up,
+    cornerAngleDeg,
+    cornerSpan: Math.round(4 * up),
+    curves: opts.curves === 'lines' ? 'lines' : 'curves',
+    mergeByColor: kind === 'photo',
+    snapEdges: aaEngine,
+    blendAware: kind !== 'photo' && aaRejection !== 'none',
+    cleanLines: opts.cleanLines !== false,
+    fitCircles: opts.fitCircles !== false
+  };
+}
+
+function chooseUpscale(w, h, opts) {
+  const kind = opts.kind || 'art_blended';
+  const aaEngine = opts.aaEngine !== undefined ? !!opts.aaEngine : (kind !== 'art_flat');
+  if (!aaEngine || kind === 'art_flat') return 1;
+  if (opts.upscale && Number(opts.upscale) >= 1) {
+    const req = Math.min(3, Math.round(Number(opts.upscale)));
+    return (w * req * h * req <= 9000000) ? req : (w * 2 * h * 2 <= 9000000 ? 2 : 1);
+  }
+  const m = Math.max(w, h);
+  let up = 1;
+  if (kind === 'photo') up = m <= 800 ? 2 : 1;
+  else if (m <= 400) up = 3;
+  else if (m <= 1600) up = 2;
+  else up = 1;
+  while (up > 1 && w * up * h * up > 8500000) up--;
+  return up;
+}
+
+const nextTick = () => new Promise(r => setTimeout(r, 0));
+
+/**
+ * 同步/异步通用核心：把 RGBA 位图矢量化为洁净亚像素共享边界 SVG
+ * @param {Uint8ClampedArray|Uint8Array} rgba
+ * @param {number} width
+ * @param {number} height
+ * @param {object} opts
+ * @returns {Promise<{svg:string, colors:number, chains:number, shapes:number, upscale:number, palette:number[][], ms:number}>}
+ */
+export async function vectorizePrecision(rgba, width, height, opts = {}) {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+  const yieldUI = opts.yieldUI !== false && typeof setTimeout === 'function';
+  const maybeYield = async () => { if (yieldUI) await nextTick(); };
+
+  const kind = opts.kind || 'art_blended';
+  const quality = opts.quality || 'medium';
+  const wantDenoise = opts.denoise !== undefined
+    ? !!opts.denoise
+    : (kind === 'photo' || (kind === 'art_blended' && quality === 'low'));
+
+  onProgress?.(8, '分析感知调色板');
+  await maybeYield();
+  const srcClean = wantDenoise ? medianFilterRgba(rgba, width, height, quality === 'low' ? 2 : 1) : rgba;
+
+  const palette = (Array.isArray(opts.palette) && opts.palette.length)
+    ? opts.palette
+    : choosePalette(srcClean, width, height, { kind, quality, numColors: opts.numColors || 0 });
+
+  const up = chooseUpscale(width, height, opts);
+  const params = deriveParams(width, height, up, opts);
+
+  onProgress?.(26, up > 1 ? `抗锯齿 ×${up} 超采样与分割` : '抗锯齿解混与分割');
+  await maybeYield();
+  const upImg = up > 1 ? upscaleRgba(srcClean, width, height, up) : { data: srcClean, width, height };
+  const seg = segmentFromPalette(upImg.data, upImg.width, upImg.height, palette, params.blendAware);
+  seg.scale = up;
+
+  onProgress?.(46, '清理边缘碎屑');
+  await maybeYield();
+  for (let i = 0; i < params.modeFilterPasses; i++) {
+    modeFilterLabels(seg.labels, seg.width, seg.height);
+  }
+  for (let r = 0; r < 3; r++) {
+    if (mergeSmallRegions(seg, params.minRegionArea, params.mergeByColor) === 0) break;
+  }
+  compactPalette(seg);
+
+  let strippedBgRgb = null;
+  if (opts.dropWhiteBg) {
+    const res = stripBorderWhiteBackground(seg, opts.whiteBgMin ?? 244);
+    if (res) strippedBgRgb = res.strippedRgb;
+  } else if (opts.removeBackground) {
+    const dom = borderDominantLabel(seg);
+    if (dom.ratio >= 0.45 && !seg.palette[dom.label].transparent) {
+      strippedBgRgb = [...seg.palette[dom.label].rgb];
+      seg.palette[dom.label].transparent = true;
+    }
+  }
+
+  onProgress?.(64, '构建共享边界拓扑');
+  await maybeYield();
+  const graph = buildBoundaryGraph(seg);
+
+  onProgress?.(78, '亚像素反解与曲线拟合');
+  await maybeYield();
+  const snapper = params.snapEdges ? createSnapper(seg, srcClean, width, height, strippedBgRgb) : null;
+  const curves = new Array(graph.chains.length);
+  for (let i = 0; i < graph.chains.length; i++) {
+    curves[i] = fitPolyline(graph.chains[i], params, snapper);
+  }
+
+  onProgress?.(92, '组装共享边界 SVG');
+  await maybeYield();
+  const vecImg = assembleVectorImage(seg, graph, curves, width, height);
+  const layout = opts.layout === 'stacked' ? 'stacked' : 'cutout';
+  const strokeWidth = opts.strokeWidth !== undefined
+    ? Number(opts.strokeWidth)
+    : (layout === 'cutout' && opts.strokeComp ? 0.35 : 0);
+
+  const svg = vectorImageToSvg(vecImg, {
+    layout,
+    groupByColor: opts.groupByColor !== undefined ? !!opts.groupByColor : (layout === 'cutout'),
+    precision: opts.precision ?? 2,
+    strokeWidth
+  });
+
+  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return {
+    svg,
+    colors: seg.palette.filter(e => !e.transparent).length,
+    chains: graph.chains.length,
+    shapes: vecImg.shapes.length,
+    upscale: up,
+    palette: seg.palette.filter(e => !e.transparent).map(e => e.rgb),
+    ms: t1 - t0
+  };
+}

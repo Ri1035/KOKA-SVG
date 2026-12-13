@@ -174,6 +174,99 @@ export function buildIcoBlob(frames) {
   return new Blob([buildIcoBytes(frames)], { type: 'image/x-icon' });
 }
 
+/**
+ * 解析 SVG 根节点的 viewBox（缺省时回退到 width/height 或传入的参考尺寸）
+ */
+export function parseSvgViewBox(svgText, fallbackW = 512, fallbackH = 512) {
+  const openMatch = String(svgText || '').match(/<svg\b[^>]*>/i);
+  const tag = openMatch ? openMatch[0] : '';
+  const vbMatch = tag.match(/\bviewBox\s*=\s*["']([^"']+)["']/i);
+  if (vbMatch) {
+    const nums = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+    if (nums.length === 4 && nums.every(Number.isFinite) && nums[2] > 0 && nums[3] > 0) {
+      return { x: nums[0], y: nums[1], w: nums[2], h: nums[3] };
+    }
+  }
+  const wm = tag.match(/\bwidth\s*=\s*["']\s*([0-9.]+)/i);
+  const hm = tag.match(/\bheight\s*=\s*["']\s*([0-9.]+)/i);
+  const w = wm && parseFloat(wm[1]) > 0 ? parseFloat(wm[1]) : Math.max(1, fallbackW);
+  const h = hm && parseFloat(hm[1]) > 0 ? parseFloat(hm[1]) : Math.max(1, fallbackH);
+  return { x: 0, y: 0, w, h };
+}
+
+function fmtSvgNum(v) {
+  const r = Math.round(v * 1000) / 1000;
+  return Object.is(r, -0) || r === 0 ? '0' : String(r);
+}
+
+/**
+ * 将任意纯矢量 SVG 严格封装为 1:1 正方形 SVG 图标（支持紧贴主体裁切、安全留白、纯色底板与圆角裁切）
+ * 绝不使用 <image> 位图套壳，保证导出为 100% 真矢量 SVG。
+ *
+ * @param {string} rawSvgText 源矢量 SVG 文本
+ * @param {number} srcW 源图/包围盒参考宽度
+ * @param {number} srcH 源图/包围盒参考高度
+ * @param {{ x: number, y: number, w: number, h: number, empty?: boolean }} bounds 主体包围盒（在 srcW×srcH 坐标系下）
+ * @param {{ size?: number, fitMode?: 'crop'|'contain', paddingPct?: number, bgMode?: 'remove'|'keep', plateBg?: string, borderColor?: number[], radiusPct?: number }} opts
+ * @returns {{ svg: string, plan: ReturnType<typeof computeSquarePlan> }}
+ */
+export function buildSquareSvg(rawSvgText, srcW, srcH, bounds, opts = {}) {
+  const text = String(rawSvgText || '').trim();
+  const openMatch = text.match(/<svg\b[^>]*>/i);
+  const closeIdx = text.toLowerCase().lastIndexOf('</svg>');
+  if (!openMatch || closeIdx < 0) {
+    throw new Error('无效的 SVG 源文本，无法封装为 1:1 矢量图标');
+  }
+  const innerStart = openMatch.index + openMatch[0].length;
+  const inner = text.slice(innerStart, closeIdx).trim();
+
+  const plan = computeSquarePlan(srcW, srcH, bounds, opts.size ?? 512, {
+    fitMode: opts.fitMode,
+    paddingPct: opts.paddingPct
+  });
+  const size = plan.size;
+  const vb = parseSvgViewBox(text, srcW, srcH);
+
+  // 将像素包围盒映射到源 SVG viewBox 坐标系
+  const pxToVbX = vb.w / Math.max(1, srcW);
+  const pxToVbY = vb.h / Math.max(1, srcH);
+  const cropX = vb.x + plan.sx * pxToVbX;
+  const cropY = vb.y + plan.sy * pxToVbY;
+  const cropW = Math.max(1e-6, plan.sw * pxToVbX);
+  const cropH = Math.max(1e-6, plan.sh * pxToVbY);
+
+  const scale = Math.min(plan.dw / cropW, plan.dh / cropH);
+  const tx = plan.dx + (plan.dw - cropW * scale) * 0.5 - cropX * scale;
+  const ty = plan.dy + (plan.dh - cropH * scale) * 0.5 - cropY * scale;
+
+  const radiusPct = clamp(Number(opts.radiusPct) || 0, 0, 50);
+  let defs = '';
+  let clipOpen = '';
+  let clipClose = '';
+  if (radiusPct > 0) {
+    const r = (size * radiusPct) / 100;
+    const clipShape = radiusPct >= 50
+      ? `<circle cx="${fmtSvgNum(size / 2)}" cy="${fmtSvgNum(size / 2)}" r="${fmtSvgNum(size / 2)}"/>`
+      : `<rect x="0" y="0" width="${size}" height="${size}" rx="${fmtSvgNum(r)}" ry="${fmtSvgNum(r)}"/>`;
+    defs = `<defs><clipPath id="vk-icon-clip">${clipShape}</clipPath></defs>`;
+    clipOpen = '<g clip-path="url(#vk-icon-clip)">';
+    clipClose = '</g>';
+  }
+
+  let plate = '';
+  const plateBg = opts.plateBg || 'transparent';
+  if (plateBg !== 'transparent' && plateBg !== 'auto') {
+    plate = `<rect width="${size}" height="${size}" fill="${plateBg}"/>`;
+  } else if (opts.bgMode === 'keep') {
+    const bgHex = rgbArrToHex(opts.borderColor || [255, 255, 255]);
+    plate = `<rect width="${size}" height="${size}" fill="${bgHex}"/>`;
+  }
+
+  const content = `<g transform="translate(${fmtSvgNum(tx)} ${fmtSvgNum(ty)}) scale(${fmtSvgNum(scale)})">${inner}</g>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${defs}${clipOpen}${plate}${content}${clipClose}</svg>`;
+  return { svg, plan };
+}
+
 /* ==================== 浏览器 Canvas 渲染辅助 ==================== */
 
 function makeCanvas(w, h) {

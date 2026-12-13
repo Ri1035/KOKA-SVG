@@ -1,7 +1,7 @@
 # VectorKit v9 演进总纲（UI 工作台 + 软件图标生成 + 自研亚像素引擎路线）
 
 > **单一事实来源（防上下文淹没）**：本文档统筹后续演进方向与边界定义；新对话/切换模型交接请同时阅读 [`HANDOVER_NEXT_MODEL.md`](./HANDOVER_NEXT_MODEL.md)。
-> - **当前线上基线**：**`v9.1`**（提交 `948eb7e`，已上线 <https://vectorkit.pages.dev>）
+> - **当前演进版本**：**`v9.3`**（自研亚像素精绘引擎 + 图标 1:1 SVG 导出；详细规格见 [`PLAN_ENGINE_V93.md`](./PLAN_ENGINE_V93.md)）
 > - **重构前历史回滚点**：**`v8.8`**（提交 `1c12930`，已打 Git Tag `v8.8` 与 GitHub Release，Cloudflare Pages 部署 `70406edc`）
 
 ---
@@ -71,16 +71,16 @@
    - 提供常用圆角（0% / 22% / 50%）与纯色/透明底板选配，右侧配备浅色/深色/棋盘格实时预览及小尺寸微缩检视。
 3. **支持输入与导出**：支持位图与 `.svg`（`resvg` 无损直出），支持从「位图→矢量」成品一键转入；导出标准 **1:1 PNG**（含 `16–1024 px` 预设及自定义像素），并附带零依赖纯 JS Windows **`.ico`** 多帧导出。
 
-### Phase 2B · `v9.3` – `v9.5`：自研亚像素与共享边界引擎（Web Worker）
+### Phase 2B · `v9.3` – `v9.5`：自研亚像素与共享边界精绘引擎 + 图标真矢量 SVG 导出
 
-- **`v9.3` 感知分割与过渡带消碎块**（解决“碎色块太多”）：
-  - 在 Web Worker 中实现 CIE Lab 聚类 + 抗锯齿过渡带像素强制归并至邻近主体色 + 小连通域吸收（参考 VectorFree `palette` 与 [subpx.js](../../subpx.js)）。
-- **`v9.4` 共享边界图 + 亚像素反解 + VM 式 L1 平滑**（解决“毛刺/锯齿”）：
-  - 把 `subpx.js` 升级为真正的 **Junction-Split Boundary Graph**（交汇点拆链、每条共享边只表示一次）；
-  - 沿法线用覆盖率 $\alpha$ 反解亚像素位置，再对每条开放链跑三阶段 **L1 转角能量平滑**（保留 Logo/软件图标锐角，拉平像素阶梯）。
-- **`v9.5` 图元还原 + 少节点 C1 贝塞尔拟合 + 引擎切换上线**（解决“不圆润/节点夸张”）：
-  - 对平滑后链段识别直线、圆/圆弧、圆角矩形，其余用角点分段 + C1 手柄共线约束的三次贝塞尔拟合；
-  - 默认切换为新引擎（保留 VTracer / Potrace 作为备选），用 `bc-test`、`winter`、`mandala` 及真实软件图标多轮回归，并打通至「图标生成」高清出图。
+> 完整算法与验收规格见 [`PLAN_ENGINE_V93.md`](./PLAN_ENGINE_V93.md)。
+
+- **`v9.3` 亚像素精绘引擎首发上线 + 图标 1:1 SVG 导出**（进行中）：
+  - 全链路落地 `precision-engine.js`（参考 Diebel 2008 / `zavants/VectorFree` MIT/Apache-2.0 + VM 逆向几何约束）：CIE Lab K-Means++ 调色板 + 抗锯齿混色剔除（`pruneBlendColors` / `blendOwner`）+ 预乘 Alpha 超采样 + 交汇点切分共享边界图（`BoundaryGraph`）+ 50% 等值线亚像素反解（`Snapper`）+ 直臂求交锐角还原 + Taubin 无收缩平滑 + Clean-Lines 与 Schneider C1 三次贝塞尔拟合；
+  - 接入 Tab 1 默认引擎「精绘 亚像素」（保留 VTracer / Potrace / ImageTracer），显著削减节点数、消除灰边毛刺与碎色块；
+  - 升级 Tab 5「图标生成」支持**严格 1:1 纯矢量 SVG 导出**（源为 SVG 时直接 1:1 重封装；源为位图时经 `precision-engine.js` 去底矢量化 + 1:1 构图/圆角/底板封装，绝不用 `<image>` 假矢量）。
+- **`v9.4` – `v9.5` 几何图元增强与多图盲测调优**：
+  - 视实测反馈补充精确正圆/圆弧识别、L1 转角能量微调与自动图像分类阈值调优。
 
 ### Phase 3 · `v9.6`+：盲测调优与细节打磨
 

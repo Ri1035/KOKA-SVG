@@ -163,8 +163,8 @@ console.log('\n=== 版本一致性（防止文档版本号漂移）===');
   const heads = [...cl.matchAll(/^## \[(\d+\.\d+)\]/gm)].map(m => m[1]);
   ok(heads.length > 0 && heads[0] === pkg, 'CHANGELOG 最新条目 [' + (heads[0] || '-') + '] == package.json ' + pkg);
   /* 只检查**标题行**的小数位数（正文里的示例、历史记录、SVG 路径坐标不算） */
-  const docs = ['docs/CHANGELOG.md', 'docs/PLAN_ROADMAP_V9.md', 'docs/PLAN_HIGH_FIDELITY.md',
-    'docs/PLAN_PARALLEL_ENGINE.md', 'docs/PLAN_JOINT_OPTIMIZATION.md', 'docs/COMPARISON_DESKTOP_VS_WEB.md'];
+  const docs = ['docs/CHANGELOG.md', 'docs/PLAN_ROADMAP_V9.md', 'docs/PLAN_ENGINE_V93.md', 'docs/PLAN_ICON_STUDIO.md',
+    'docs/PLAN_HIGH_FIDELITY.md', 'docs/PLAN_PARALLEL_ENGINE.md', 'docs/PLAN_JOINT_OPTIMIZATION.md', 'docs/COMPARISON_DESKTOP_VS_WEB.md'];
   const bad = [];
   for (const d of docs) {
     const fp = path.join(root, d);
@@ -293,7 +293,7 @@ console.log('\n=== 管线冲突修复（v8.6）===');
   for (const id of ['faithful', 'line']) ok(snapOff.includes(id), '模板 ' + id + ' 近似色合并关闭');
 }
 
-console.log('\n=== v9.2 一屏五页工作台与图标生成契约 ===');
+console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图标 SVG 契约 ===');
 {
   const navCount = (html.match(/<nav class="tabs"/g) || []).length;
   ok(navCount === 1, `全局导航栏唯一（实得 ${navCount}）`);
@@ -309,11 +309,14 @@ console.log('\n=== v9.2 一屏五页工作台与图标生成契约 ===');
     'modeTabs', 'matteModeTabs', 'optModeTabs', 'iconModeTabs',
     'iconBgMode', 'iconFitMode', 'emptyDrop1', 'emptyDrop5', 'pick1Btn', 'pick5Btn',
     'demo1Color', 'demo1Line', 'demo5', 'fromR2v5', 'import1', 'import5',
-    'dl5', 'dl5Ico', 'iconPreviewBar', 'foldAdv', 'inspectBar',
+    'dl5Svg', 'dl5', 'dl5Ico', 'iconPreviewBar', 'foldAdv', 'inspectBar',
     'viewSeg', 'zoomOut', 'zoomReset', 'zoomIn', 'zoomFit', 'noticeBar'
   ]) {
     ok(html.includes(`id="${id}"`), `#${id} 存在`);
   }
+  ok(html.includes('data-engine="precision"'), '引擎切换栏包含精绘亚像素引擎');
+  ok(/engine:\s*'precision'/.test(src), 'Tab 1 默认引擎已切换为 precision 亚像素精绘');
+  ok(/class="stage-head"[\s\S]{0,650}id="dl5Svg"/.test(html), '#dl5Svg 已置于图标生成 .stage-head');
   for (const runId of ['run1', 'run2', 'run3', 'run4', 'run5']) {
     ok(new RegExp(`class="stage-head"[\\s\\S]{0,600}id="${runId}"`).test(html), `#${runId} 已置于右侧 .stage-head`);
   }
@@ -326,14 +329,17 @@ console.log('\n=== v9.2 一屏五页工作台与图标生成契约 ===');
   ok(/eps-export\.js/.test(build) && /dxf-export\.js/.test(build) && /cmyk\.js/.test(build),
     '已将废弃导出模块列入 build DEV_ONLY');
   ok(!/icon-studio\.js/.test(build), 'icon-studio.js 未被误排除出线上包');
+  ok(!/precision-engine\.js/.test(build), 'precision-engine.js 未被误排除出线上包');
 
-  /* 执行 icon-studio.js 纯逻辑单测（1:1 构图 + 主体裁切 + Windows ICO 封包） */
-  const r = require('child_process').spawnSync(process.execPath,
-    [path.join(root, 'scripts/verify-icon-studio.mjs')], { encoding: 'utf8' });
-  const out = (r.stdout || '') + (r.stderr || '');
-  const lines = out.split('\n').filter(l => l.includes('✓') || l.includes('✗'));
-  for (const l of lines) ok(l.includes('✓'), l.replace(/^\s*[✓✗]\s*/, ''));
-  if (r.status !== 0) ok(false, 'verify-icon-studio.mjs 非零退出');
+  /* 执行 icon-studio.js 与 precision-engine.js 纯逻辑单测 */
+  for (const scriptName of ['scripts/verify-icon-studio.mjs', 'scripts/verify-precision.mjs']) {
+    const r = require('child_process').spawnSync(process.execPath,
+      [path.join(root, scriptName)], { encoding: 'utf8' });
+    const out = (r.stdout || '') + (r.stderr || '');
+    const lines = out.split('\n').filter(l => l.includes('✓') || l.includes('✗'));
+    for (const l of lines) ok(l.includes('✓'), l.replace(/^\s*[✓✗]\s*/, ''));
+    if (r.status !== 0) ok(false, scriptName + ' 非零退出');
+  }
 }
 
 console.log('\n' + (fail ? `✗ 失败 ${fail} 项` : '✓ 全部通过'));

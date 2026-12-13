@@ -11,6 +11,7 @@
 | `svgo` | 4.1.0 | **MIT** | SVG 优化压缩 |
 | `imagetracerjs` | 1.2.6 | **Unlicense** | ImageTracer 描摹（实验引擎） |
 | `paper`（Paper.js） | 0.12.18 | **MIT** | 同色路径布尔并集 |
+| `zavants/VectorFree`（算法参考与移植） | main（2026） | **MIT OR Apache-2.0** | `precision-engine.js` 亚像素精绘管线（CIE Lab 聚类、抗锯齿解混、交汇点共享边界图、Diebel 50% 等值线亚像素反解、角点锐化、Taubin 平滑与 Schneider 贝塞尔拟合） |
 
 ## 分发注意
 

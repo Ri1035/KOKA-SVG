@@ -6,7 +6,8 @@ import { removeSolidBackground, detectBackgroundColor, flattenOnto, opaqueRatio 
 import { mergeSameColorPaths, restoreLostDetails, snapAdjacentBoundaries, unifyEqualRadiiInSvg } from './merge-paths.js';
 import { snapFillColors, dropBackgroundLayer, addStrokeCompensation } from './svg-enhance.js';
 import { preprocess, countColors } from './preprocess.js';
-import { ICO_SIZES, rgbArrToHex, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob } from './icon-studio.js';
+import { vectorizePrecision } from './precision-engine.js';
+import { ICO_SIZES, rgbArrToHex, prepareIconWorkImage, renderSquareIconFromPrepared, buildIcoBlob, buildSquareSvg } from './icon-studio.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -35,6 +36,7 @@ const MAX_SIDE = 2400;
  */
 
 const ENGINES = {
+  precision: { mod: { vectorizePrecision }, loading: null },
   vtracer: { mod: null, loading: null },
   potrace: { mod: null, loading: null },
   resvg: { mod: null, loading: null },
@@ -96,22 +98,10 @@ function loadEngine(name) {
   return slot.loading;
 }
 
-/* 启动只预加载默认引擎（VTracer，653KB）；
-   resvg 2.4MB / svgo 786KB 改在用户真正用到时加载（首屏负载降低约 86%） */
+/* 默认精绘引擎为纯前端零依赖模块，首屏瞬时就绪；
+   VTracer / Potrace / resvg / SVGO 均按需懒加载，显著降低首屏负载 */
 async function warmup() {
-  setChip('busy', '引擎加载中…');
-  try {
-    await withTimeout(loadEngine('vtracer'), 'VTracer');
-    setChip('ready', 'VTracer 就绪');
-  } catch (e) {
-    console.warn(e);
-    setChip('err', '引擎加载失败，点此重试');
-    const chip = $('#engineChip');
-    if (chip) {
-      chip.style.cursor = 'pointer';
-      chip.onclick = () => { chip.onclick = null; chip.style.cursor = ''; warmup(); };
-    }
-  }
+  setChip('ready', '精绘引擎就绪');
 }
 
 const yieldFrame = () => new Promise(r => setTimeout(r, 0));
@@ -165,6 +155,11 @@ async function loadEngineWithTimeout(name, label) {
 }
 
 async function vectorize(opts) {
+  if (opts.engine === 'precision') {
+    const res = await vectorizePrecision(opts.rgba, opts.w, opts.h, opts.options);
+    if (opts.returnMeta) return res;
+    return res.svg;
+  }
   if (opts.engine === 'imagetracer') {
     const m = await loadEngineWithTimeout('imagetracer', 'ImageTracer');
     const IT = m.default || m.ImageTracer;
@@ -730,11 +725,19 @@ function wireFold(rootId, defaultOpen = false, group = null) {
   };
 }
 
-const ENGINE_LABEL = { vtracer: 'VTracer', potrace: 'Potrace', imagetracer: 'ImageTracer' };
+const ENGINE_LABEL = { precision: '精绘亚像素', vtracer: 'VTracer', potrace: 'Potrace', imagetracer: 'ImageTracer' };
 
 /* ============================ 预设与参数 ============================ */
 
 const PRESETS = {
+  precision: {
+    balanced: { name: '默认均衡', desc: '抗锯齿解混 · 亚像素共享边界', opts: { kind: 'art_blended', quality: 'medium', layout: 'cutout', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1 } },
+    cartoon:  { name: '卡通插画', desc: '保护浅色云朵、高光与小按钮', opts: { kind: 'art_blended', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.9, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1 } },
+    minimal:  { name: '极简少节点', desc: '极致压缩节点 · 轮廓更圆润', opts: { kind: 'art_blended', quality: 'low', layout: 'cutout', numColors: 0, toleranceScale: 1.35, smoothing: 1.3, cornerAngle: 115, minArea: 0, aaRejection: 'aggressive', cleanLines: 1, fitCircles: 1 } },
+    detail:   { name: '高保真细节', desc: '保留渐变色阶与丰富层次', opts: { kind: 'photo', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.85, smoothing: 0.85, cornerAngle: 125, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1 } },
+    stacked:  { name: '分层叠加', desc: '完整色块叠层 · 拖拽不露白缝', opts: { kind: 'art_blended', quality: 'medium', layout: 'stacked', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1 } },
+    flat:     { name: '硬边扁平', desc: '无抗锯齿像素图与纯平图标', opts: { kind: 'art_flat', quality: 'medium', layout: 'cutout', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'none', cleanLines: 1, fitCircles: 1 } }
+  },
   imagetracer: {
     std:    { name: '标准（16色）', desc: '节点极多 · 体积大（实验）', opts: { numberofcolors: 16, ltres: 1, qtres: 1, pathomit: 8 } },
     detail: { name: '高细节（32色）', desc: '最保真 · 体积可达数十 MB', opts: { numberofcolors: 32, ltres: 0.5, qtres: 0.5, pathomit: 2 } },
@@ -773,6 +776,13 @@ const PRESETS = {
 };
 
 const SCHEMA = {
+  precision: [
+    { key: 'numColors', label: '最大色数（0 自动）', min: 0, max: 64, step: 1, def: 0 },
+    { key: 'toleranceScale', label: '曲线宽松度（越大节点越少）', min: 0.4, max: 3.0, step: 0.1, def: 1.0 },
+    { key: 'smoothing', label: '轮廓平滑度', min: 0, max: 2.5, step: 0.1, def: 1.0 },
+    { key: 'cornerAngle', label: '锐角保留阈值（°）', min: 60, max: 165, step: 5, def: 120 },
+    { key: 'minArea', label: '忽略碎块面积（0 自动）', min: 0, max: 80, step: 2, def: 0 }
+  ],
   vtracer: [
     { key: 'filterSpeckle', label: '去噪强度（越小越细）', min: 0, max: 32, step: 1, def: 8 },
     { key: 'layerDifference', label: '色层差异（越大越少）', min: 0, max: 64, step: 1, def: 16 },
@@ -795,6 +805,14 @@ const SCHEMA = {
 };
 
 const ADV = {
+  precision: [
+    { key: 'kind', label: '图像类型', type: 'select', options: [['art_blended', '抗锯齿图标 / 插画'], ['art_flat', '像素硬边 / 平涂'], ['photo', '连续色调 / 渐变']] },
+    { key: 'quality', label: '精细档位', type: 'select', options: [['medium', '均衡（推荐）'], ['high', '高细节保高光'], ['low', '极简少节点']] },
+    { key: 'layout', label: '层级模式', type: 'select', options: [['cutout', '无缝共享边界（紧凑）'], ['stacked', '完整叠层（易拖拽编辑）']] },
+    { key: 'aaRejection', label: '抗锯齿去灰边', type: 'select', options: [['moderate', '标准（推荐）'], ['aggressive', '强力去灰边'], ['none', '关闭']] },
+    { key: 'cleanLines', label: '直边与圆角还原', type: 'select', options: [['1', '开启'], ['0', '关闭']] },
+    { key: 'fitCircles', label: '正圆图元还原', type: 'select', options: [['1', '开启'], ['0', '关闭']] }
+  ],
   imagetracer: [],
   vtracer: [
     { key: 'clustering', label: '分区算法', type: 'select', options: [['color-cluster', '色彩聚类（通用）'], ['bw', '黑白二值'], ['watershed', '分水岭']] },
@@ -815,7 +833,7 @@ const ADV = {
 
 const S1 = {
   imageData: null, file: null, srcUrl: '', outUrl: '', svgUrl: '', wireUrl: '',
-  engine: 'vtracer', preset: 'logo', template: 'daily',
+  engine: 'precision', preset: 'balanced', template: 'daily',
   svg: '', outBlob: null, outName: '', w: 0, h: 0,
   lastKey: '', lastResult: null,
   viewMode: 'side', zoom: 1, panX: 0, panY: 0, splitPos: 0.5
@@ -823,7 +841,7 @@ const S1 = {
 
 function renderPresets() {
   const host = $('#presets');
-  const showGrid = S1.engine !== 'vtracer';
+  const showGrid = S1.engine !== 'vtracer' && S1.engine !== 'precision';
   host.classList.toggle('hidden', !showGrid);
   host.innerHTML = '';
   if (showGrid) {
@@ -908,7 +926,10 @@ function collectOptions() {
       base[def.key] = parseFloat(el.value);
     }
   });
-  if (S1.engine === 'vtracer') {
+  if (S1.engine === 'precision') {
+    base.cleanLines = !!Number(base.cleanLines);
+    base.fitCircles = !!Number(base.fitCircles);
+  } else if (S1.engine === 'vtracer') {
     if (!base.maxColors) delete base.maxColors;
     if (!base.simplify) delete base.simplify;
     /* watershedDetail 仅分水岭分区下有意义；optimize=0 等同于不传（保持引擎默认），避免改变现有档位行为 */
@@ -1246,6 +1267,24 @@ function showVectorResult(svgText, ms, key) {
 let vectorRunActive = false;
 let vectorRunPending = false;
 
+function resizeImageDataMaxSide(imgData, maxSide) {
+  const { width: w, height: h } = imgData;
+  if (!maxSide || Math.max(w, h) <= maxSide) return imgData;
+  const scale = maxSide / Math.max(w, h);
+  const nw = Math.max(1, Math.round(w * scale));
+  const nh = Math.max(1, Math.round(h * scale));
+  const srcC = document.createElement('canvas');
+  srcC.width = w; srcC.height = h;
+  srcC.getContext('2d').putImageData(imgData, 0, 0);
+  const dstC = document.createElement('canvas');
+  dstC.width = nw; dstC.height = nh;
+  const ctx = dstC.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(srcC, 0, 0, nw, nh);
+  return ctx.getImageData(0, 0, nw, nh);
+}
+
 async function runVectorize(force) {
   if (!S1.imageData) return;
   if (vectorRunActive) { vectorRunPending = true; return; }
@@ -1260,9 +1299,11 @@ async function runVectorize(force) {
     const options = collectOptions();
     const wantSvgo = $('#svgoOn').checked;
     const preOpts = collectPreOptions();
+    const post1 = collectPostOptions(1);
+    const isPrecision = S1.engine === 'precision';
     const key = JSON.stringify({
       e: S1.engine, o: options, s: wantSvgo,
-      p: preOpts, q: collectPostOptions(1),
+      p: preOpts, q: post1,
       w: S1.w, h: S1.h, f: S1.file && S1.file.name
     });
 
@@ -1273,12 +1314,19 @@ async function runVectorize(force) {
       return;
     }
 
-    /* 图像预处理：降采样 → 小图上采样 → 去噪 → 保边平滑 → 颜色量化，
-       直接减少送入引擎的颜色种类，从源头抑制色块数量 */
-    prog.stage(14, '图像预处理');
+    /* 图像预处理：
+       - 精绘亚像素引擎自带预乘 Alpha 超采样与抗锯齿解混，直接吃原图原始梯度（仅遵循尺寸上限）；
+       - VTracer / Potrace / ImageTracer 走传统预处理（降采样/×2 上采样/去噪/色数压制）。 */
+    prog.stage(14, isPrecision ? '准备原始梯度图' : '图像预处理');
     let pw = S1.w, ph = S1.h, rgba;
     let upsampled = 0, bgShift = null, protectedEls = null;
-    if (preOpts.active) {
+    if (isPrecision) {
+      $(PRE_UI.status).classList.add('hidden');
+      const capped = preOpts.maxSide ? resizeImageDataMaxSide(S1.imageData, preOpts.maxSide) : S1.imageData;
+      pw = capped.width;
+      ph = capped.height;
+      rgba = new Uint8Array(capped.data);
+    } else if (preOpts.active) {
       await yieldFrame();
       const pre = preprocess(S1.imageData, {
         ...preOpts,
@@ -1297,11 +1345,30 @@ async function runVectorize(force) {
       rgba = new Uint8Array(S1.imageData.data);
     }
 
-    prog.stage(26, '加载引擎');
+    prog.stage(22, isPrecision ? '精绘亚像素引擎' : '加载引擎');
     const t0 = performance.now();
-    prog.stage(36, '图像分析');
-    let svgText = await vectorize({ engine: S1.engine, rgba, w: pw, h: ph, options });
-    prog.stage(80, '矢量化');
+    let svgText = '';
+    let precMeta = null;
+    if (isPrecision) {
+      precMeta = await vectorize({
+        engine: 'precision',
+        rgba,
+        w: pw,
+        h: ph,
+        returnMeta: true,
+        options: {
+          ...options,
+          dropWhiteBg: post1.dropBg,
+          strokeComp: post1.strokeComp,
+          onProgress: (p, label) => prog.stage(22 + Math.round(p * 0.64), label)
+        }
+      });
+      svgText = precMeta.svg;
+    } else {
+      prog.stage(36, '图像分析');
+      svgText = await vectorize({ engine: S1.engine, rgba, w: pw, h: ph, options });
+    }
+    prog.stage(86, '矢量化');
     let svgoMs = 0;
     let refineRx = null;
 
@@ -1332,18 +1399,15 @@ async function runVectorize(force) {
       }
     }
 
-    const post1 = collectPostOptions(1);
-
     /* v8.6 ①：剥离白色背景层必须在 SVGO 与同色合并**之前**执行。
-       SVGO 的 mergePaths 会把同 fill 的路径拼成一条复合路径，同色合并也会做同样的事；
-       一旦背景先与图中的白色细节（眼白/高光/白衣服）合并，再删「节点最多的那条」，
-       就会把它们一起删掉。放在这里时白色细节还是独立路径，不会被误删。
-       预览区本身有白底，删掉后观感不变。 */
+       精绘亚像素引擎已在分割阶段按四边连通安全剥离外部白底（且完整保护内部白衣/眼白）。 */
     if (post1.dropBg) {
-      try {
-        const bg = dropBackgroundLayer(svgText, { minChannel: 250, minNodes: 80 });
-        if (bg.dropped) svgText = bg.svg;
-      } catch (e) { console.warn('背景层剥离跳过', e); }
+      if (!isPrecision) {
+        try {
+          const bg = dropBackgroundLayer(svgText, { minChannel: 250, minNodes: 80 });
+          if (bg.dropped) svgText = bg.svg;
+        } catch (e) { console.warn('背景层剥离跳过', e); }
+      }
     }
 
     /* v8.9 起移除 CorelDRAW X4 老软件兼容，统一走标准 SVG + SVGO 清洁输出 */
@@ -1353,7 +1417,7 @@ async function runVectorize(force) {
         const t1 = performance.now();
         svgText = await svgoOptimize(svgText, {
           multipass: true,
-          floatPrecision: 3,
+          floatPrecision: isPrecision ? 2 : 3,
           plugins: [{ name: 'preset-default', params: { overrides: { removeViewBox: false } } }]
         });
         svgoMs = performance.now() - t1;
@@ -1363,14 +1427,13 @@ async function runVectorize(force) {
     }
 
     /* 矢量后处理（同色合并 / 碎块清理 / 边缘平滑）：放在 SVGO 之后，
-       输出的对象数即最终交付文件里的对象数 */
-    /* cutout = 引擎侧「无缝马赛克」：VTracer 让每条共享边界只拟合一次、相邻两面共用同一几何。
-       任何逐路径改写几何的后处理都会重新撕开共享边界 → 自动跳过几何类后处理，
-       仅保留同色合并与碎块清理（二者不移动共享边界）。 */
+       精绘亚像素引擎原生输出交汇点共享边界曲线与精确图元，严禁经 Paper.js 改写撕裂共享边。 */
     const isCutout = options.hierarchical === 'cutout';
-    /* ImageTracer 的输出可能是数 MB / 数万条路径，整表后处理会长时间卡住 → 直接跳过并提示 */
     const isHeavyEngine = S1.engine === 'imagetracer';
-    if (isHeavyEngine) {
+    if (isPrecision) {
+      const info = precMeta ? [`精绘亚像素：${precMeta.colors} 色 · ${precMeta.chains} 条共享边界链${precMeta.upscale > 1 ? ` · ×${precMeta.upscale} 亚像素反解` : ''}`] : [];
+      showMergeStatus(1, null, info);
+    } else if (isHeavyEngine) {
       showMergeStatus(1, null, ['ImageTracer 为实验引擎：已跳过矢量后处理（避免数万路径卡死）']);
     } else if (post1.enabled || post1.minArea > 0) {
       prog.stage(92, '矢量后处理');
@@ -1427,11 +1490,8 @@ async function runVectorize(force) {
       hideMergeStatus(1);
     }
 
-    /* v8.5 ③：同色描边补偿（VM 的「勾画 + 填充」）——盖住相邻面之间 0.5px 的抗锯齿白缝。
-       切割类流程每个形状会被切两次，故做成可关闭选项。
-       v8.6：描边宽度按描摹上采样倍数换算 —— viewBox 用的是放大后的网格，
-       固定 0.7 会让 ×2 上采样的图实际只有 0.35 显示像素，白缝盖不住。 */
-    if (post1.strokeComp) {
+    /* v8.5 ③：同色描边补偿（精绘引擎已在导出时内置精确描边，不重复叠描） */
+    if (!isPrecision && post1.strokeComp) {
       try {
         const strokeW = 0.7 * (upsampled > 1 ? upsampled : 1);
         const st = addStrokeCompensation(svgText, { width: strokeW });
@@ -1440,11 +1500,7 @@ async function runVectorize(force) {
     }
 
     prog.stage(96, '整理输出');
-    /* 丢失细节补点（P0-a）：引擎会吞掉「与画布底色同色且被前景包围」的小元素
-       （白色插画的眼白高光、内部白点）——回到像素图重新检出并用几何基元补画。
-       去重方式：把补点前的 SVG 渲染成像素图，检查目标位置是否已有该颜色
-       （比 bbox 猜测可靠：不会重复补画作本身已有的元素）。 */
-    if (DETAIL_RESTORE && rgba && pw && ph) {
+    if (DETAIL_RESTORE && !isPrecision && rgba && pw && ph) {
       try {
         prog.stage(97, '细节补点');
         const srcImg = new ImageData(new Uint8ClampedArray(rgba), pw, ph);
@@ -1462,8 +1518,6 @@ async function runVectorize(force) {
       svgText = restoreBackgroundColor(svgText, bgShift.from, bgShift.shade);
     }
     if (upsampled > 1) {
-      /* 描摹在上采样网格上进行：SVG 的 width/height 强制回写为原始尺寸，
-         viewBox 保持放大网格（浏览器自动等比缩放显示/打印尺寸） */
       svgText = ensureSvgSize(svgText, pw / upsampled, ph / upsampled, true, pw, ph);
     } else {
       svgText = ensureSvgSize(svgText, pw, ph);
@@ -1471,7 +1525,9 @@ async function runVectorize(force) {
     const ms = performance.now() - t0;
     showVectorResult(svgText, ms, key);
     {
-      const parts = [`${ms.toFixed(0)} ms`];
+      const parts = [];
+      if (isPrecision && precMeta) parts.push(`精绘 · ${precMeta.colors} 色`);
+      parts.push(`${ms.toFixed(0)} ms`);
       if (svgoMs > 0) parts.push(`SVGO ${svgoMs.toFixed(0)} ms`);
       if (refineRx) parts.push(refineRx.improved
         ? `精修 MSE ${refineRx.mseBefore.toFixed(1)}→${refineRx.mseAfter.toFixed(1)}（${Math.round(refineRx.ms)}ms）`
@@ -1529,7 +1585,7 @@ const EMPTY_STAGE_ARGS = {
   icon: {
     dropId: 'emptyDrop5',
     title: '点击选择，或拖拽图片 / SVG 到此处制作 1:1 图标',
-    sub: '支持 PNG · JPG · WebP · SVG · 可选去白底或保留底色，严格 1:1 输出 PNG 与 Windows ICO',
+    sub: '支持 PNG · JPG · WebP · SVG · 可选去白底或保留底色，严格 1:1 输出 SVG、PNG 与 Windows ICO',
     pickId: 'pick5Btn',
     pickLabel: '选择图片 / SVG',
     extraActions: `<button class="btn ghost sm hidden" id="fromR2v5" type="button">导入「位图→矢量」结果</button><button class="btn ghost sm" id="demo5" type="button">载入示例图标</button>`
@@ -1654,35 +1710,40 @@ function presetAdv(id) {
 
 const TEMPLATES = [
   {
-    id: 'daily', name: '默认均衡', desc: 'Logo 图标 · 细节与整洁均衡',
+    id: 'daily', name: '默认均衡', desc: '亚像素精绘 · 节点减 80%',
+    engine: 'precision', precPreset: 'balanced',
     params: presetParams('logo'),
     adv: presetAdv('logo'),
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: true, tol: 50, frag: true, fragTol: 6, fillSnap: true }
   },
   {
-    id: 'artwork', name: '卡通插画', desc: '抗锯齿圆润轮廓 · 保高光',
+    id: 'artwork', name: '卡通插画', desc: '高细节抗锯齿 · 保小高光',
+    engine: 'precision', precPreset: 'cartoon',
     params: { ...presetParams('logo'), filterSpeckle: 6 },
     adv: presetAdv('logo'),
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
     post: { merge: true, tol: 150, frag: true, fragTol: 6, fillSnap: true }
   },
   {
-    id: 'lean', name: '极简少节点', desc: '合并碎块锚点 · 更易编辑',
+    id: 'lean', name: '极简少节点', desc: '极致精简锚点 · 轮廓顺滑',
+    engine: 'precision', precPreset: 'minimal',
     params: { filterSpeckle: 14, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 8 },
     adv: presetAdv('logo'),
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: false },
     post: { merge: true, tol: 200, frag: true, fragTol: 8, fillSnap: true }
   },
   {
-    id: 'faithful', name: '高保真细节', desc: '保留细微高光与浅色过渡',
+    id: 'faithful', name: '高保真细节', desc: '连续色调与丰富层次保留',
+    engine: 'precision', precPreset: 'detail',
     params: { filterSpeckle: 4, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 4 },
     adv: presetAdv('logo'),
     pre: { size: 2400, denoise: false, smooth: 0, colors: 0, upsample: true },
     post: { merge: false, tol: 30, frag: false, fragTol: 4, fillSnap: false }
   },
   {
-    id: 'editable', name: '分层叠加', desc: '完整叠层 · 移动不露白缝',
+    id: 'editable', name: '分层叠加', desc: '完整叠层 · 拖拽不露白缝',
+    engine: 'precision', precPreset: 'stacked',
     params: presetParams('logo'),
     adv: { clustering: 'color-cluster', hierarchical: 'stacked' },
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
@@ -1690,6 +1751,7 @@ const TEMPLATES = [
   },
   {
     id: 'line', name: '黑白线稿', desc: '纯黑白轮廓 · 文字与印章',
+    engine: 'vtracer', precPreset: 'balanced',
     params: { filterSpeckle: 2, layerDifference: 16, maxColors: 0, cornerThreshold: 60, lengthThreshold: 4 },
     adv: { clustering: 'bw', hierarchical: 'stacked' },
     pre: { size: 1600, denoise: true, smooth: 0, colors: 0, upsample: true },
@@ -1712,11 +1774,17 @@ function setCtlCheck(sel, on) {
 }
 
 function applyTemplate(tpl) {
-  if (S1.engine !== 'vtracer') {
-    S1.engine = 'vtracer';
-    S1.preset = 'logo';
+  const targetEngine = tpl.engine || 'precision';
+  const targetPreset = targetEngine === 'precision'
+    ? (tpl.precPreset || 'balanced')
+    : (tpl.id === 'line' ? 'line' : 'logo');
+
+  if (S1.engine !== targetEngine || S1.preset !== targetPreset) {
+    S1.engine = targetEngine;
+    S1.preset = targetPreset;
+    if (targetEngine !== 'precision') loadEngine(targetEngine).catch(() => {});
     $$('#engineSeg button').forEach(x => {
-      const on = x.dataset.engine === 'vtracer';
+      const on = x.dataset.engine === targetEngine;
       x.classList.toggle('on', on);
       x.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
@@ -1725,23 +1793,25 @@ function applyTemplate(tpl) {
   }
   S1.template = tpl.id;
 
-  const rows = $$('#params .row');
-  SCHEMA.vtracer.forEach((def, i) => {
-    if (!tpl.params || tpl.params[def.key] === undefined) return;
-    const input = $('input', rows[i]);
-    if (!input) return;
-    input.value = tpl.params[def.key];
-    input.dispatchEvent(new Event('input'));
-    input.dispatchEvent(new Event('change'));
-  });
-  const advRows = $$('#advBox .row');
-  ADV.vtracer.forEach((def, i) => {
-    if (!tpl.adv || tpl.adv[def.key] === undefined) return;
-    const el = $('select', advRows[i]) || $('input', advRows[i]);
-    if (!el) return;
-    el.value = tpl.adv[def.key];
-    el.dispatchEvent(new Event('change'));
-  });
+  if (targetEngine === 'vtracer') {
+    const rows = $$('#params .row');
+    SCHEMA.vtracer.forEach((def, i) => {
+      if (!tpl.params || tpl.params[def.key] === undefined) return;
+      const input = $('input', rows[i]);
+      if (!input) return;
+      input.value = tpl.params[def.key];
+      input.dispatchEvent(new Event('input'));
+      input.dispatchEvent(new Event('change'));
+    });
+    const advRows = $$('#advBox .row');
+    ADV.vtracer.forEach((def, i) => {
+      if (!tpl.adv || tpl.adv[def.key] === undefined) return;
+      const el = $('select', advRows[i]) || $('input', advRows[i]);
+      if (!el) return;
+      el.value = tpl.adv[def.key];
+      el.dispatchEvent(new Event('change'));
+    });
+  }
 
   if (tpl.pre) {
     setCtlValue('#preSize', tpl.pre.size, 'change');
@@ -2844,7 +2914,7 @@ const S5 = {
   bgMode: 'remove', fitMode: 'crop', backdrop: 'checker',
   prepared: null, prepKey: '',
   outBlob: null, outUrl: '', miniUrls: [], outSize: 512,
-  icoBlob: null
+  icoBlob: null, outSvgText: '', outSvgKey: ''
 };
 
 const ICON_MINI_SIZES = [64, 48, 32, 16];
@@ -2897,11 +2967,13 @@ function clearS5() {
   S5.file = null; S5.isSvg = false; S5.svgText = ''; S5.svgRenderW = 0;
   S5.imageData = null; S5.w = 0; S5.h = 0;
   S5.prepared = null; S5.prepKey = ''; S5.outBlob = null; S5.icoBlob = null;
+  S5.outSvgText = ''; S5.outSvgKey = '';
   PROG[5].reset();
   $('#file5').innerHTML = '';
   $('#run5').disabled = true;
   $('#run5').textContent = '生成图标';
-  setStageButtons(['#import5', '#dl5', '#dl5Ico'], false);
+  setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico'], false);
+  $('#dl5Svg').disabled = true;
   $('#dl5').disabled = true;
   $('#dl5Ico').disabled = true;
   $('#iconPreviewBar').classList.add('hidden');
@@ -3021,6 +3093,8 @@ async function generateIcon() {
     S5.outSize = opts.size;
     S5.miniUrls = miniItems.map(x => x.url);
     S5.icoBlob = null;
+    S5.outSvgText = '';
+    S5.outSvgKey = '';
 
     const bgCls = 'icon-bg-' + S5.backdrop;
     $('#stage5').innerHTML = `
@@ -3045,8 +3119,9 @@ async function generateIcon() {
     $('#iconBgKeyHint').textContent = opts.bgMode === 'remove'
       ? (S5.prepared.hadSourceAlpha && !opts.forceMatte ? '保留原透明通道' : `已去底 ${keyHex}`)
       : `保留原底 ${keyHex}`;
-    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG`;
+    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} px · 1:1 PNG / SVG / ICO`;
     $('#hint5').textContent = `${opts.size} × ${opts.size} · ${Math.round(ms)} ms`;
+    $('#dl5Svg').disabled = false;
     $('#dl5').disabled = false;
     $('#dl5Ico').disabled = false;
     $('#iconPreviewBar').classList.remove('hidden');
@@ -3099,7 +3174,8 @@ async function loadIconFile(file) {
     S5.file = file;
     fileTag($('#file5'), file, clearS5);
     $('#run5').disabled = false;
-    setStageButtons(['#import5', '#dl5', '#dl5Ico'], true);
+    setStageButtons(['#import5', '#dl5Svg', '#dl5', '#dl5Ico'], true);
+    $('#dl5Svg').disabled = true;
     $('#dl5').disabled = true;
     $('#dl5Ico').disabled = true;
     await generateIcon();
@@ -3241,6 +3317,79 @@ $('#iReset').addEventListener('click', () => {
 });
 
 $('#run5').addEventListener('click', generateIcon);
+
+$('#dl5Svg').addEventListener('click', async () => {
+  if (!S5.prepared) return;
+  const btn = $('#dl5Svg');
+  const restore = busy(btn, '生成 SVG…');
+  try {
+    hideNotice();
+    const opts = collectIconOpts();
+    const svgKey = JSON.stringify({
+      prepKey: S5.prepKey,
+      fitMode: opts.fitMode,
+      paddingPct: opts.paddingPct,
+      size: opts.size,
+      plateBg: opts.plateBg,
+      radiusPct: opts.radiusPct,
+      bgMode: opts.bgMode
+    });
+    let svgText = S5.outSvgText;
+    if (!svgText || S5.outSvgKey !== svgKey) {
+      const wd = S5.prepared.workData;
+      let rawSvg;
+      let refW = wd.width, refH = wd.height;
+      if (S5.isSvg && S5.svgText) {
+        rawSvg = S5.svgText;
+        if (opts.bgMode === 'remove') {
+          try {
+            const bg = dropBackgroundLayer(rawSvg, { minChannel: 244, minNodes: 4 });
+            if (bg.dropped) rawSvg = bg.svg;
+          } catch {}
+        }
+      } else {
+        // 位图输入：直接对已去白底/保留底色的工作图跑自研亚像素精绘引擎，生成高精低节点真矢量 1:1 SVG
+        const vec = await vectorizePrecision(wd.data, wd.width, wd.height, {
+          kind: 'art_blended',
+          quality: 'medium',
+          layout: 'cutout',
+          groupByColor: true,
+          strokeComp: true,
+          cleanLines: true,
+          fitCircles: true,
+          dropWhiteBg: false
+        });
+        rawSvg = vec.svg;
+      }
+      const framed = buildSquareSvg(rawSvg, refW, refH, S5.prepared.bounds, {
+        ...opts,
+        borderColor: S5.prepared.borderColor
+      });
+      svgText = framed.svg;
+      try {
+        svgText = await svgoOptimize(svgText, {
+          multipass: true,
+          floatPrecision: 2,
+          plugins: [{ name: 'preset-default', params: { overrides: { removeViewBox: false, cleanupIds: false } } }]
+        });
+      } catch (e) {
+        console.warn('图标 SVG 压缩跳过', e);
+      }
+      S5.outSvgText = svgText;
+      S5.outSvgKey = svgKey;
+    }
+    const base = S5.file ? stripExt(S5.file.name) : 'icon';
+    const blob = new Blob([svgText], { type: 'image/svg+xml' });
+    const paths = (svgText.match(/<path\b/gi) || []).length;
+    $('#iconSizeBadge').textContent = `${opts.size} × ${opts.size} · 1:1 SVG（${fmtBytes(blob.size)} · ${paths} 路径）`;
+    download(blob, `${base}-${opts.size}x${opts.size}.svg`);
+  } catch (err) {
+    console.error(err);
+    showNotice('图标 SVG 生成失败：' + (err && err.message ? err.message : err), 'err');
+  } finally {
+    restore();
+  }
+});
 
 $('#dl5').addEventListener('click', () => {
   if (!S5.outBlob) return;

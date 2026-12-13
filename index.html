@@ -390,8 +390,8 @@ button{font:inherit;color:inherit}
 .seg button.on{background:linear-gradient(180deg,#FFFFFF,var(--surface));color:#5A3FC0;box-shadow:var(--clay-1)}
 @media (prefers-color-scheme: dark){ .seg button.on{background:var(--surface-3);color:var(--c-violet)} }
 .seg button:disabled{opacity:.45;cursor:not-allowed}
-.seg-eng{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
-.seg-eng button{white-space:nowrap;line-height:1.2;padding:9px 6px;font-size:12px}
+.seg-eng{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.seg-eng button{white-space:nowrap;line-height:1.2;padding:8px 3px;font-size:11px}
 
 /* ---------- 预设网格 ---------- */
 .presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -915,7 +915,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
           </div>
           <div class="dev-row"><span class="k">开发者</span><span class="v">KOKA（Ri1035）</span></div>
           <div class="dev-row"><span class="k">邮箱</span><span class="v"><a href="mailto:koka2996978242@outlook.com" style="color:inherit;text-decoration:none;border-bottom:1px dashed var(--text-3)">koka2996978242@outlook.com</a></span></div>
-          <div class="dev-row"><span class="k">引擎</span><span class="v">VTracer · Potrace · resvg · SVGO</span></div>
+          <div class="dev-row"><span class="k">引擎</span><span class="v">精绘亚像素 · VTracer · Potrace · resvg · SVGO</span></div>
           <div class="dev-row"><span class="k">隐私</span><span class="v">文件不上传，全部在本地处理</span></div>
           <a class="dev-link" href="mailto:koka2996978242@outlook.com">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -993,9 +993,10 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
 
             <div class="set-pane on" data-pane="engine">
               <div class="seg seg-eng" id="engineSeg" style="margin-bottom:12px">
-                <button data-engine="vtracer" class="on" type="button">VTracer 彩色</button>
-                <button data-engine="potrace" type="button">Potrace 黑白</button>
-                <button data-engine="imagetracer" type="button">ImageTracer</button>
+                <button data-engine="precision" class="on" type="button" aria-pressed="true">精绘亚像素</button>
+                <button data-engine="vtracer" type="button" aria-pressed="false">VTracer</button>
+                <button data-engine="potrace" type="button" aria-pressed="false">Potrace</button>
+                <button data-engine="imagetracer" type="button" aria-pressed="false">ImageTracer</button>
               </div>
               <div class="presets hidden" id="presets" style="margin-bottom:12px"></div>
               <div id="params"></div>
@@ -1478,7 +1479,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
             </div>
 
             <div class="row" style="margin-top:6px">
-              <label for="iSize">输出尺寸 <span class="hint">1:1 PNG</span></label>
+              <label for="iSize">输出尺寸 <span class="hint">1:1 PNG / SVG</span></label>
               <select id="iSize">
                 <option value="16">16 × 16</option>
                 <option value="32">32 × 32</option>
@@ -1552,6 +1553,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
           <div class="btnrow">
             <button class="btn ghost sm hidden" id="import5" type="button">换图</button>
             <button class="btn sm" id="run5" type="button" disabled>生成图标</button>
+            <button class="btn ghost sm hidden" id="dl5Svg" type="button" disabled>下载 SVG</button>
             <button class="btn ghost sm hidden" id="dl5" type="button" disabled>下载 PNG</button>
             <button class="btn ghost sm hidden" id="dl5Ico" type="button" disabled>下载 ICO</button>
           </div>
@@ -1579,7 +1581,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;cursor:pointer;accent-colo
               </svg>
             </div>
             <div>点击选择，或拖拽图片 / SVG 到此处制作 1:1 图标</div>
-            <div class="sub">支持 PNG · JPG · WebP · SVG · 可选去白底或保留底色，严格 1:1 输出 PNG 与 Windows ICO</div>
+            <div class="sub">支持 PNG · JPG · WebP · SVG · 可选去白底或保留底色，严格 1:1 输出 SVG、PNG 与 Windows ICO</div>
             <div class="empty-actions">
               <button class="btn sm" id="pick5Btn" data-pick="1" type="button">选择图片 / SVG</button>
               <button class="btn ghost sm hidden" id="fromR2v5" type="button">导入「位图→矢量」结果</button>

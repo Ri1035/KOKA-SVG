@@ -834,12 +834,12 @@ const ENGINE_LABEL = { precision: '精绘亚像素', vtracer: 'VTracer', potrace
 
 const PRESETS = {
   precision: {
-    balanced: { name: '默认均衡', desc: '抗锯齿解混 · 亚像素共享边界', opts: { kind: 'art_blended', quality: 'medium', layout: 'cutout', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1 } },
-    cartoon:  { name: '卡通插画', desc: '保护浅色云朵、高光与小按钮', opts: { kind: 'art_blended', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.9, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1 } },
-    minimal:  { name: '极简少节点', desc: '极致压缩节点 · 轮廓更圆润', opts: { kind: 'art_blended', quality: 'low', layout: 'cutout', numColors: 0, toleranceScale: 1.35, smoothing: 1.3, cornerAngle: 115, minArea: 0, aaRejection: 'aggressive', cleanLines: 1, fitCircles: 1 } },
-    detail:   { name: '高保真细节', desc: '保留渐变色阶与丰富层次', opts: { kind: 'photo', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.85, smoothing: 0.85, cornerAngle: 125, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1 } },
-    stacked:  { name: '分层叠加', desc: '完整色块叠层 · 拖拽不露白缝', opts: { kind: 'art_blended', quality: 'medium', layout: 'stacked', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1 } },
-    flat:     { name: '硬边扁平', desc: '无抗锯齿像素图与纯平图标', opts: { kind: 'art_flat', quality: 'medium', layout: 'cutout', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'none', cleanLines: 1, fitCircles: 1 } }
+    balanced: { name: '默认均衡', desc: '抗锯齿解混 · 亚像素共享边界', opts: { kind: 'art_blended', quality: 'medium', layout: 'cutout', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
+    cartoon:  { name: '卡通插画', desc: '保护浅色云朵、高光与小按钮', opts: { kind: 'art_blended', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.9, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
+    minimal:  { name: '极简少节点', desc: '极致压缩节点 · 轮廓更圆润', opts: { kind: 'art_blended', quality: 'low', layout: 'cutout', numColors: 0, toleranceScale: 1.35, smoothing: 1.3, cornerAngle: 115, minArea: 0, aaRejection: 'aggressive', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
+    detail:   { name: '高保真细节', desc: '保留渐变色阶与丰富层次', opts: { kind: 'photo', quality: 'high', layout: 'cutout', numColors: 0, toleranceScale: 0.85, smoothing: 0.85, cornerAngle: 125, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
+    stacked:  { name: '分层叠加', desc: '完整色块叠层 · 拖拽不露白缝', opts: { kind: 'art_blended', quality: 'medium', layout: 'stacked', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'moderate', cleanLines: 1, fitCircles: 1, fitGradients: 1 } },
+    flat:     { name: '硬边扁平', desc: '无抗锯齿像素图与纯平图标', opts: { kind: 'art_flat', quality: 'medium', layout: 'cutout', numColors: 0, toleranceScale: 1.0, smoothing: 1.0, cornerAngle: 120, minArea: 0, aaRejection: 'none', cleanLines: 1, fitCircles: 1, fitGradients: 0 } }
   },
   imagetracer: {
     std:    { name: '标准（16色）', desc: '节点极多 · 体积大（实验）', opts: { numberofcolors: 16, ltres: 1, qtres: 1, pathomit: 8 } },
@@ -914,7 +914,8 @@ const ADV = {
     { key: 'layout', label: '层级模式', type: 'select', options: [['cutout', '无缝共享边界（紧凑）'], ['stacked', '完整叠层（易拖拽编辑）']] },
     { key: 'aaRejection', label: '抗锯齿去灰边', type: 'select', options: [['moderate', '标准（推荐）'], ['aggressive', '强力去灰边'], ['none', '关闭']] },
     { key: 'cleanLines', label: '直边与圆角还原', type: 'select', options: [['1', '开启'], ['0', '关闭']] },
-    { key: 'fitCircles', label: '正圆图元还原', type: 'select', options: [['1', '开启'], ['0', '关闭']] }
+    { key: 'fitCircles', label: '正圆/椭圆图元还原', type: 'select', options: [['1', '开启'], ['0', '关闭']] },
+    { key: 'fitGradients', label: '微渐变拟合', type: 'select', options: [['1', '自动识别'], ['0', '纯平色块']] }
   ],
   imagetracer: [],
   vtracer: [
@@ -1170,6 +1171,7 @@ function collectOptions() {
   if (S1.engine === 'precision') {
     base.cleanLines = !!Number(base.cleanLines);
     base.fitCircles = !!Number(base.fitCircles);
+    base.fitGradients = base.fitGradients === undefined ? true : !!Number(base.fitGradients);
   } else if (S1.engine === 'vtracer') {
     if (!base.maxColors) delete base.maxColors;
     if (!base.simplify) delete base.simplify;
@@ -1789,7 +1791,9 @@ async function runVectorize(force) {
     renderPaletteBar();
     {
       const parts = [];
-      if (isPrecision && precMeta) parts.push(`精绘 · ${precMeta.colors} 色`);
+      if (isPrecision && precMeta) {
+        parts.push(`精绘 · ${precMeta.colors} 色${precMeta.gradients ? `（含 ${precMeta.gradients} 渐变）` : ''}`);
+      }
       parts.push(`${ms.toFixed(0)} ms`);
       if (svgoMs > 0) parts.push(`SVGO ${svgoMs.toFixed(0)} ms`);
       if (refineRx) parts.push(refineRx.improved
@@ -3631,7 +3635,7 @@ if ($('#iconBatchBar')) {
           } else if (!isSvg) {
             const vec = await runPrecisionInWorker(prep.workData.data, prep.workData.width, prep.workData.height, {
               kind: 'art_blended', quality: 'medium', layout: 'cutout', groupByColor: true,
-              strokeComp: true, cleanLines: true, fitCircles: true, dropWhiteBg: false
+              strokeComp: true, cleanLines: true, fitCircles: true, fitGradients: true, dropWhiteBg: false
             });
             rawSvg = vec.svg;
           }
@@ -3736,6 +3740,7 @@ async function ensureIconSvg(opts) {
       strokeComp: true,
       cleanLines: true,
       fitCircles: true,
+      fitGradients: true,
       dropWhiteBg: false
     });
     rawSvg = vec.svg;

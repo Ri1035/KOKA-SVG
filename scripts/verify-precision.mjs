@@ -153,4 +153,38 @@ const ok = (cond, msg) => {
   ok(cCount === 4, `旋转椭圆精确拟合为 4 段三次贝塞尔（实测 C=${cCount}）`);
 }
 
+/* 5. v9.7 现代线性渐变图标自动识别与拟合（<linearGradient>），平涂图 0 误触发 */
+{
+  const w = 200, h = 200;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let r = 255, g = 255, b = 255;
+      const cx = Math.max(56, Math.min(144, x));
+      const cy = Math.max(56, Math.min(144, y));
+      const d = Math.hypot(x - cx, y - cy) - 32;
+      const cov = Math.max(0, Math.min(1, 0.5 - d));
+      if (cov > 0) {
+        const t = Math.max(0, Math.min(1, ((x - 24) + (y - 24)) / 304));
+        const gr = Math.round(139 * (1 - t) + 236 * t);
+        const gg = Math.round(111 * (1 - t) + 72 * t);
+        const gb = Math.round(240 * (1 - t) + 153 * t);
+        r = Math.round(255 * (1 - cov) + gr * cov);
+        g = Math.round(255 * (1 - cov) + gg * cov);
+        b = Math.round(255 * (1 - cov) + gb * cov);
+      }
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255;
+    }
+  }
+  const gRes = await vectorizePrecision(rgba, w, h, {
+    kind: 'art_blended', quality: 'medium', layout: 'cutout',
+    dropWhiteBg: true, fitGradients: true, yieldUI: false
+  });
+  const pathCount = (gRes.svg.match(/<path\b/g) || []).length;
+  ok(gRes.gradients >= 1 && gRes.svg.includes('<linearGradient ') && gRes.svg.includes('fill="url(#vg0)"'),
+    `现代线性渐变图标成功拟合原生 <linearGradient>（gradients=${gRes.gradients}）`);
+  ok(pathCount <= 2, `相邻渐变带无碎条合并为精简路径（实测 ${pathCount} 路径）`);
+}
+
 process.exit(fail ? 1 : 0);

@@ -154,9 +154,106 @@ async function loadEngineWithTimeout(name, label) {
   }
 }
 
+/* ---- 纯 JS Web Worker 调度器（精绘亚像素引擎专用，零 WASM，带 1.5s 握手超时自动降级主线程） ---- */
+const PREC_WORKER = {
+  worker: null,
+  ready: false,
+  failed: false,
+  readyPromise: null,
+  seq: 0,
+  jobs: new Map()
+};
+
+function disablePrecisionWorker(reason) {
+  if (reason) console.warn('精绘 Worker 降级到主线程：', reason);
+  PREC_WORKER.failed = true;
+  PREC_WORKER.ready = false;
+  PREC_WORKER.readyPromise = null;
+  if (PREC_WORKER.worker) {
+    try { PREC_WORKER.worker.terminate(); } catch {}
+    PREC_WORKER.worker = null;
+  }
+  for (const job of PREC_WORKER.jobs.values()) {
+    job.reject(new Error('__FALLBACK_MAIN__'));
+  }
+  PREC_WORKER.jobs.clear();
+}
+
+function ensurePrecisionWorker() {
+  if (PREC_WORKER.failed || typeof Worker === 'undefined') return Promise.resolve(null);
+  if (PREC_WORKER.worker && PREC_WORKER.ready) return Promise.resolve(PREC_WORKER.worker);
+  if (PREC_WORKER.readyPromise) return PREC_WORKER.readyPromise;
+
+  PREC_WORKER.readyPromise = new Promise((resolve) => {
+    let settled = false;
+    const finish = (w) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(w);
+    };
+    const timer = setTimeout(() => {
+      disablePrecisionWorker('握手超时（1.5s）');
+      finish(null);
+    }, 1500);
+    try {
+      const w = new Worker(new URL('./precision-worker.js', import.meta.url), { type: 'module' });
+      PREC_WORKER.worker = w;
+      w.onmessage = (e) => {
+        const msg = e.data || {};
+        if (msg.type === 'ready') {
+          PREC_WORKER.ready = true;
+          finish(w);
+          return;
+        }
+        const job = PREC_WORKER.jobs.get(msg.id);
+        if (!job) return;
+        if (msg.type === 'progress') {
+          job.onProgress?.(msg.pct, msg.label);
+        } else if (msg.type === 'done') {
+          PREC_WORKER.jobs.delete(msg.id);
+          job.resolve(msg.result);
+        } else if (msg.type === 'error') {
+          PREC_WORKER.jobs.delete(msg.id);
+          job.reject(new Error(msg.message || 'Precision worker failed'));
+        }
+      };
+      w.onerror = (err) => {
+        disablePrecisionWorker(err && err.message ? err.message : 'Worker 启动异常');
+        finish(null);
+      };
+    } catch (err) {
+      disablePrecisionWorker(err && err.message ? err.message : err);
+      finish(null);
+    }
+  });
+  return PREC_WORKER.readyPromise;
+}
+
+async function runPrecisionInWorker(rgba, w, h, options = {}) {
+  const { onProgress, ...serialOpts } = options || {};
+  const worker = await ensurePrecisionWorker();
+  if (!worker) {
+    return await vectorizePrecision(rgba, w, h, options);
+  }
+  const id = ++PREC_WORKER.seq;
+  const copy = new Uint8ClampedArray(rgba);
+  try {
+    return await new Promise((resolve, reject) => {
+      PREC_WORKER.jobs.set(id, { resolve, reject, onProgress });
+      worker.postMessage({ id, buffer: copy.buffer, width: w, height: h, options: serialOpts }, [copy.buffer]);
+    });
+  } catch (err) {
+    if (err && err.message === '__FALLBACK_MAIN__') {
+      return await vectorizePrecision(rgba, w, h, options);
+    }
+    throw err;
+  }
+}
+
 async function vectorize(opts) {
   if (opts.engine === 'precision') {
-    const res = await vectorizePrecision(opts.rgba, opts.w, opts.h, opts.options);
+    const res = await runPrecisionInWorker(opts.rgba, opts.w, opts.h, opts.options);
     if (opts.returnMeta) return res;
     return res.svg;
   }
@@ -3348,8 +3445,8 @@ $('#dl5Svg').addEventListener('click', async () => {
           } catch {}
         }
       } else {
-        // 位图输入：直接对已去白底/保留底色的工作图跑自研亚像素精绘引擎，生成高精低节点真矢量 1:1 SVG
-        const vec = await vectorizePrecision(wd.data, wd.width, wd.height, {
+        // 位图输入：通过后台纯 JS Worker 跑自研亚像素精绘引擎，生成高精低节点真矢量 1:1 SVG
+        const vec = await runPrecisionInWorker(wd.data, wd.width, wd.height, {
           kind: 'art_blended',
           quality: 'medium',
           layout: 'cutout',

@@ -119,4 +119,38 @@ const ok = (cond, msg) => {
   ok(blackIdx >= 0 && innerBlueAfterBlack, `叠层模式内部眼白小圆排在黑环之后绘制（fills=${fills.join('→')}）`);
 }
 
+/* 4. v9.4 旋转椭圆图元还原 + 极简少节点保色 + 自定义透明背景色 */
+{
+  const w = 160, h = 160;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  const cosA = Math.cos(0.45), sinA = Math.sin(0.45);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const dx = x - 80, dy = y - 80;
+      const u = dx * cosA + dy * sinA;
+      const v = -dx * sinA + dy * cosA;
+      const f = (u * u) / (46 * 46) + (v * v) / (28 * 28) - 1;
+      const grad = 2 * Math.hypot(u / (46 * 46), v / (28 * 28));
+      const cov = Math.max(0, Math.min(1, 0.5 - f / (grad || 1)));
+      rgba[i] = Math.round(210 * (1 - cov) + 36 * cov);
+      rgba[i + 1] = Math.round(232 * (1 - cov) + 60 * cov);
+      rgba[i + 2] = Math.round(250 * (1 - cov) + 110 * cov);
+      rgba[i + 3] = 255;
+    }
+  }
+  const res = await vectorizePrecision(rgba, w, h, {
+    kind: 'art_blended',
+    quality: 'low',
+    layout: 'cutout',
+    transparentColors: [[210, 232, 250]],
+    yieldUI: false
+  });
+  const cCount = (res.svg.match(/C/g) || []).length;
+  const hasNavy = res.palette.some(([r, g, b]) => r < 70 && b > 80);
+  const hasBg = res.palette.some(([r, g, b]) => r > 190 && g > 215 && b > 235);
+  ok(hasNavy && !hasBg, `自定义 transparentColors 成功剥离彩色背景并保留椭圆主体（colors=${res.colors}）`);
+  ok(cCount === 4, `旋转椭圆精确拟合为 4 段三次贝塞尔（实测 C=${cCount}）`);
+}
+
 process.exit(fail ? 1 : 0);

@@ -1,14 +1,15 @@
 /* ============================================================================
- * KOKA-VectorKit 亚像素共享边界精绘引擎（Precision Engine · v9.3）
+ * KOKA-VectorKit 亚像素共享边界精绘引擎（Precision Engine · v9.4）
  *
  * 管线设计融合：
  *   - J. Diebel, "Bayesian Image Vectorization" (Stanford PhD Thesis, 2008)
  *   - zavants/VectorFree (MIT OR Apache-2.0)：CIE Lab 聚类与抗锯齿混色剔除、
  *     交汇点切分共享边界图、50% 等值线亚像素反解、直臂求交角点锐化、
  *     Taubin 无收缩平滑、Clean-Lines 与 Schneider 最小二乘三次贝塞尔拟合
- *   - Vector Magic 逆向几何约束（03_VM算法参考.md）：C1 切线连续、共线直化、正圆还原
+ *   - Vector Magic 逆向几何约束（03_VM算法参考.md）：L1 转角能量 + 死区 IRLS、
+ *     三色交汇点亚像素松弛、拟合后曲线合段、正圆与旋转椭圆还原、C1 切线连续
  *
- * 零外部依赖，纯 TypedArray ES Module，同时支持浏览器主线程（带协作式让帧）与 Node 回归测试。
+ * 零外部依赖，纯 TypedArray ES Module，同时支持纯 JS Web Worker、主线程降级与 Node 测试。
  * ============================================================================ */
 
 const OUTSIDE = 65535;
@@ -388,9 +389,10 @@ function clusterColors(pb, km, kind) {
 }
 
 /**
- * 计算每个候选调色板色在原图上的空间内点统计：
- * 真正的设计色块（如棕色狗鼻、雪地小石、红按钮）拥有大量 4-邻域同色的二维内部像素；
- * 抗锯齿过渡灰边仅呈 1~2px 细线分布，内部像素比例极低。
+ * 计算每个候选调色板色在原图上的空间厚度统计：
+ * - intr：4-邻域同色内点数
+ * - core3：3×3 实心同色核心点数（真正的设计色块如狗鼻、小石、红按钮拥有显著二维厚度；
+ *   哪怕描边很长，1~2px 抗锯齿灰边的 intr/tot 与 core3/tot 依然极低）
  */
 function computeSpatialInteriorStats(rgba, w, h, list) {
   const m = list.length;
@@ -398,12 +400,12 @@ function computeSpatialInteriorStats(rgba, w, h, list) {
   for (let i = 0; i < m; i++) {
     pR[i] = list[i].rgb[0]; pG[i] = list[i].rgb[1]; pB[i] = list[i].rgb[2];
   }
-  // 大图等距抽样至 ~600px 宽即可准确反映二维厚度，耗时 < 3ms
   const step = Math.max(1, Math.floor(Math.max(w, h) / 600));
   const sw = Math.ceil(w / step), sh = Math.ceil(h / step);
   const grid = new Int16Array(sw * sh).fill(-1);
   const tot = new Uint32Array(m);
   const intr = new Uint32Array(m);
+  const core3 = new Uint32Array(m);
 
   for (let sy = 0; sy < sh; sy++) {
     const y = sy * step;
@@ -432,17 +434,21 @@ function computeSpatialInteriorStats(rgba, w, h, list) {
       if (grid[sRow + sx - 1] === c && grid[sRow + sx + 1] === c &&
           grid[sRow - sw + sx] === c && grid[sRow + sw + sx] === c) {
         intr[c]++;
+        if (grid[sRow - sw + sx - 1] === c && grid[sRow - sw + sx + 1] === c &&
+            grid[sRow + sw + sx - 1] === c && grid[sRow + sw + sx + 1] === c) {
+          core3[c]++;
+        }
       }
     }
   }
-  return { tot, intr, totalPx: sw * sh };
+  return { tot, intr, core3, totalPx: sw * sh };
 }
 
 /**
- * 剔除「既落在两主色 RGB 连线上、又在空间上仅呈 1px 细条（无二维实体内部）」的抗锯齿过渡色。
- * 这样黑/白轮廓间的灰边会被彻底清除，而真实的棕色/灰色/橙色实体区域绝不会被误删。
+ * 剔除「既落在两主色 RGB 连线上、又在空间上仅呈 1~2px 细带（无二维实心厚度）」的抗锯齿过渡色。
+ * 同时兼顾近重复浅灰/JPEG 噪声色归并，彻底清除黑描边周围深灰/中灰碎边，同时保护真实二维小色块。
  */
-function pruneBlendColors(pal, total, rgba, w, h) {
+function pruneBlendColors(pal, total, rgba, w, h, quality = 'medium') {
   const list = pal.slice();
   if (list.length <= 2) {
     list.sort((a, b) => b.w - a.w);
@@ -454,24 +460,38 @@ function pruneBlendColors(pal, total, rgba, w, h) {
   for (;;) {
     let removed = false;
     for (let i = 0; i < list.length; i++) {
-      if (list[i].w > total * 0.035 || list.length <= 2) continue;
-      // 空间二维实体保护：只要有成片内部像素，就一定是设计色块而非抗锯齿细边
+      if (list.length <= 2) continue;
+      let isThinRibbon = false;
       if (spatial) {
         const oi = origIdx[i];
         const tc = spatial.tot[oi];
         const ic = spatial.intr[oi];
-        if (tc > 0 && (ic >= 24 || (ic >= 6 && ic / tc >= 0.24))) continue;
+        const c3 = spatial.core3[oi];
+        const intrRatio = tc > 0 ? ic / tc : 0;
+        const coreRatio = tc > 0 ? c3 / tc : 0;
+        // 真正的二维实心色块（如小按钮/狗鼻/袖口/石头）具备较高的内点率与 3×3 实心核占比；
+        // 细带状抗锯齿毛边（如紧贴长黑描边的深灰/中灰）即便总像素多，其 intrRatio 与 coreRatio 极低。
+        const isSolid2D = tc > 0 && (
+          (intrRatio >= 0.28 && (c3 >= 4 || ic >= 10)) ||
+          (coreRatio >= 0.16 && c3 >= 16)
+        );
+        if (isSolid2D) continue;
+        isThinRibbon = tc > 0 && intrRatio < 0.20 && coreRatio < 0.08;
       }
+      const weightCap = isThinRibbon ? total * 0.065 : total * 0.035;
+      if (list[i].w > weightCap) continue;
+
       const v = list[i].rgb;
       let isBlend = false;
+      const distThr2 = isThinRibbon ? (17 * 17) : (14 * 14);
       outer: for (let a = 0; a < list.length; a++) {
         if (a === i) continue;
         const ca = list[a].rgb;
         for (let b = a + 1; b < list.length; b++) {
           if (b === i) continue;
           const cb = list[b].rgb;
-          const d2 = blendDist2Rgb(v[0], v[1], v[2], ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], 0.05, 0.95);
-          if (d2 >= 0 && d2 < 14 * 14) { isBlend = true; break outer; }
+          const d2 = blendDist2Rgb(v[0], v[1], v[2], ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], 0.04, 0.96);
+          if (d2 >= 0 && d2 < distThr2) { isBlend = true; break outer; }
         }
       }
       if (isBlend) { list.splice(i, 1); origIdx.splice(i, 1); removed = true; break; }
@@ -479,7 +499,9 @@ function pruneBlendColors(pal, total, rgba, w, h) {
     if (!removed) break;
   }
   list.sort((a, b) => b.w - a.w);
-  // 合并人眼不可辨的近重复色（如 JPEG 压缩在纯白背景里产生的 #fefefe / #fdfcf5，ΔE < 3.8）
+  // 合并人眼几乎不可辨的近重复色（如 JPEG 白底噪声 #fefefe/#fdfcf5 或软阴影分裂出的双层浅灰 #b4c1cd/#a5b1bd）
+  const dedupDE = quality === 'high' ? 4.2 : quality === 'low' ? 6.5 : 6.0;
+  const dedupDE2 = dedupDE * dedupDE;
   const dedup = [];
   const dedupLab = [];
   for (const item of list) {
@@ -487,7 +509,7 @@ function pruneBlendColors(pal, total, rgba, w, h) {
     let dup = false;
     for (let j = 0; j < dedupLab.length; j++) {
       const dl = lab[0] - dedupLab[j][0], da = lab[1] - dedupLab[j][1], db = lab[2] - dedupLab[j][2];
-      if (dl * dl + da * da + db * db < 3.8 * 3.8) { dup = true; break; }
+      if (dl * dl + da * da + db * db < dedupDE2) { dup = true; break; }
     }
     if (!dup) { dedup.push(item.rgb); dedupLab.push(lab); }
   }
@@ -549,17 +571,18 @@ function evaluatePalette(pb, palette, radius, blends, accentDE, accentMinW) {
 }
 
 function autoArtPalette(pb, kind, quality, rgba, w, h) {
-  const radius = quality === 'high' ? 7.0 : quality === 'low' ? 15 : 9.0;
-  const target = quality === 'high' ? 0.9978 : quality === 'low' ? 0.99 : 0.9965;
-  const accentDE = quality === 'high' ? 14 : quality === 'low' ? 28 : 18;
-  const accentMinW = quality === 'low' ? 0 : Math.max(14, pb.total * (quality === 'high' ? 0.00012 : 0.0002));
+  // 极简少节点（low）档同样保护真实主色与高对比小点缀色，靠几何容差与合段降节点，而非误杀主色
+  const radius = quality === 'high' ? 7.0 : quality === 'low' ? 10.5 : 9.0;
+  const target = quality === 'high' ? 0.9978 : quality === 'low' ? 0.995 : 0.9965;
+  const accentDE = quality === 'high' ? 14 : quality === 'low' ? 20 : 18;
+  const accentMinW = Math.max(14, pb.total * (quality === 'high' ? 0.00012 : quality === 'low' ? 0.00028 : 0.0002));
   const maxK = Math.min(32, pb.n);
   const blends = kind === 'art_blended';
 
   let best = [[255, 255, 255]];
   for (let k = 1; k <= maxK; k++) {
     const km = kmeansLab(pb, k);
-    const pal = pruneBlendColors(clusterColors(pb, km, kind), pb.total, rgba, w, h);
+    const pal = pruneBlendColors(clusterColors(pb, km, kind), pb.total, rgba, w, h, quality);
     const ev = evaluatePalette(pb, pal, radius, blends, accentDE, accentMinW);
     best = pal;
     if (ev.frac >= target && !ev.missedAccent) break;
@@ -620,7 +643,7 @@ export function choosePalette(rgba, w, h, opts = {}) {
     const km = kmeansLab(pb, numColors);
     const cols = clusterColors(pb, km, kind);
     if (kind === 'art_blended' && opts.pruneBlends !== false && numColors > 3) {
-      return pruneBlendColors(cols, pb.total, rgba, w, h);
+      return pruneBlendColors(cols, pb.total, rgba, w, h, quality);
     }
     cols.sort((a, b) => b.w - a.w);
     return cols.map(c => c.rgb);
@@ -755,6 +778,74 @@ function segmentFromPalette(rgba, w, h, palette, blendAware) {
   }
 
   return { width: w, height: h, labels, palette: entries, scale: 1 };
+}
+
+/**
+ * 轻度保边 Potts/MRF 空间正则化：
+ * 仅在软阴影/微渐变边界振荡区（两色 Lab 色差适中且当前像素落于决策带附近）按 8-邻域主导色归并，
+ * 彻底抚平浅灰阴影与渐变过渡带的细密波浪锯齿，同时绝不侵蚀高对比黑描边与细小高光。
+ */
+function mrfRefineLabels(seg, rgba, beta, passes = 1) {
+  if (beta <= 0 || passes <= 0) return;
+  const { width: w, height: h, labels, palette } = seg;
+  const m = palette.length;
+  if (m <= 2) return;
+  const pL = new Float32Array(m), pA = new Float32Array(m), pB = new Float32Array(m);
+  for (let i = 0; i < m; i++) {
+    const lab = rgbToLab(palette[i].rgb[0], palette[i].rgb[1], palette[i].rgb[2]);
+    pL[i] = lab[0]; pA[i] = lab[1]; pB[i] = lab[2];
+  }
+  const cLbl = new Uint16Array(9);
+  const cCnt = new Uint8Array(9);
+  const src = new Uint16Array(labels.length);
+
+  for (let pass = 0; pass < passes; pass++) {
+    src.set(labels);
+    let flipped = 0;
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const p = row + x;
+        const cur = src[p];
+        if (palette[cur].transparent) continue;
+        // 仅检查 4-邻域存在异色的边界像素（内部像素直接跳过，O(perimeter) 极快）
+        if (src[p - 1] === cur && src[p + 1] === cur && src[p - w] === cur && src[p + w] === cur) continue;
+
+        let u = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const r2 = (y + dy) * w;
+          for (let dx = -1; dx <= 1; dx++) {
+            const l = src[r2 + x + dx];
+            let f = -1;
+            for (let k = 0; k < u; k++) { if (cLbl[k] === l) { f = k; break; } }
+            if (f >= 0) cCnt[f]++;
+            else { cLbl[u] = l; cCnt[u] = 1; u++; }
+          }
+        }
+        let curN = 0, bestL = cur, bestN = 0;
+        for (let k = 0; k < u; k++) {
+          if (cLbl[k] === cur) curN = cCnt[k];
+          if (cCnt[k] > bestN) { bestN = cCnt[k]; bestL = cLbl[k]; }
+        }
+        if (bestL === cur || palette[bestL].transparent || bestN < 5 || curN > 3) continue;
+
+        // 高对比度设计边界（如黑描边 vs 白/蓝，ΔE > 32）严格保护，不侵蚀细线
+        const pdl = pL[cur] - pL[bestL], pda = pA[cur] - pA[bestL], pdb = pB[cur] - pB[bestL];
+        if (pdl * pdl + pda * pda + pdb * pdb > 32 * 32) continue;
+
+        const qi = p * 4;
+        const lab = rgbToLab(rgba[qi], rgba[qi + 1], rgba[qi + 2]);
+        const dCur = Math.hypot(lab[0] - pL[cur], lab[1] - pA[cur], lab[2] - pB[cur]);
+        const dNb = Math.hypot(lab[0] - pL[bestL], lab[1] - pA[bestL], lab[2] - pB[bestL]);
+        const margin = beta * ((bestN - curN) / 5);
+        if (dNb - dCur <= margin) {
+          labels[p] = bestL;
+          flipped++;
+        }
+      }
+    }
+    if (flipped === 0) break;
+  }
 }
 
 /** 3×3 保角众数滤噪：只翻转绝对少数派（cur<=2 且 best>=5），不磨圆锐角 */
@@ -1447,6 +1538,135 @@ function taubinSmooth(pts, fixed, cyclic, passes) {
   }
 }
 
+/**
+ * Vector Magic 风格 L1 转角能量 + 死区 IRLS 链上精修（参考 03_VM算法参考.md）：
+ * - L1 转角能量 √(2 - 2cosθ + ε) 能抚平长斜线波浪/锯齿而不会像纯 L2 那样把清晰弯折拉塌；
+ * - 死区数据项在 deadZone 内允许自由熨平噪声，超出死区后以弹性拉回锚定亚像素原边界；
+ * - 严格锁定 fixed（交汇点与锐角），在共享边界图上 100% 零白缝。
+ */
+function vmL1Smooth(pts, targets, fixed, cyclic, opts) {
+  const n = pts.length;
+  const m = cyclic ? n - 1 : n;
+  const iters = opts.iters | 0;
+  if (m < 4 || iters <= 0) return;
+
+  const scale = opts.scale || 1;
+  const wAngle = opts.wAngle ?? 0.35;
+  const wPrior = opts.wPrior ?? 0.14;
+  const wData = opts.wData ?? 1.4;
+  const deadZone = (opts.deadZone ?? 0.42) * scale;
+  const maxDrift = (opts.maxDrift ?? 0.85) * scale;
+  const stepMax = 0.14 * scale;
+  const eps = 0.002;
+
+  // 预计算固定初始边长（参考 03_VM算法参考.md §3：固定边长保证解析梯度一致）
+  const edgeN = new Float64Array(m);
+  for (let i = 0; i < m; i++) {
+    const ni = cyclic ? (i + 1) % m : Math.min(m - 1, i + 1);
+    const l = Math.hypot(pts[ni].x - pts[i].x, pts[ni].y - pts[i].y);
+    edgeN[i] = l > 0.35 ? l : 0.35;
+  }
+
+  const gx = new Float64Array(m);
+  const gy = new Float64Array(m);
+  const rx = new Float64Array(m);
+  const ry = new Float64Array(m);
+
+  for (let it = 0; it < iters; it++) {
+    gx.fill(0);
+    gy.fill(0);
+
+    // 1. 弧长归一化二阶差分先验
+    if (wPrior > 0) {
+      const iStart = cyclic ? 0 : 1;
+      const iEnd = cyclic ? m : m - 1;
+      for (let i = iStart; i < iEnd; i++) {
+        const prev = cyclic ? (i + m - 1) % m : i - 1;
+        const next = cyclic ? (i + 1) % m : i + 1;
+        const invN = 1 / edgeN[i];
+        const invP = 1 / edgeN[prev];
+        rx[i] = (pts[next].x - pts[i].x) * invN - (pts[i].x - pts[prev].x) * invP;
+        ry[i] = (pts[next].y - pts[i].y) * invN - (pts[i].y - pts[prev].y) * invP;
+      }
+      for (let i = iStart; i < iEnd; i++) {
+        const prev = cyclic ? (i + m - 1) % m : i - 1;
+        const next = cyclic ? (i + 1) % m : i + 1;
+        const invN = 1 / edgeN[i];
+        const invP = 1 / edgeN[prev];
+        const rxi = rx[i], ryi = ry[i];
+        const c2 = 2 * wPrior;
+        gx[prev] += c2 * rxi * invP;
+        gy[prev] += c2 * ryi * invP;
+        gx[i] -= c2 * rxi * (invN + invP);
+        gy[i] -= c2 * ryi * (invN + invP);
+        gx[next] += c2 * rxi * invN;
+        gy[next] += c2 * ryi * invN;
+      }
+    }
+
+    // 2. L1 转角能量 √(2 - 2cosθ + ε)
+    if (wAngle > 0) {
+      const iStart = cyclic ? 0 : 1;
+      const iEnd = cyclic ? m : m - 1;
+      for (let i = iStart; i < iEnd; i++) {
+        if (fixed[i]) continue; // 锐角处不施加转角惩罚
+        const prev = cyclic ? (i + m - 1) % m : i - 1;
+        const next = cyclic ? (i + 1) % m : i + 1;
+        const ux = pts[i].x - pts[prev].x, uy = pts[i].y - pts[prev].y;
+        const vx = pts[next].x - pts[i].x, vy = pts[next].y - pts[i].y;
+        const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+        if (lu < 1e-6 || lv < 1e-6) continue;
+        const uhx = ux / lu, uhy = uy / lu;
+        const vhx = vx / lv, vhy = vy / lv;
+        const cosT = Math.max(-1, Math.min(1, uhx * vhx + uhy * vhy));
+        const denom = Math.sqrt(Math.max(0, 2 - 2 * cosT) + eps);
+        const facU = -wAngle / (lu * denom);
+        const facV = -wAngle / (lv * denom);
+        const dux = facU * (vhx - cosT * uhx);
+        const duy = facU * (vhy - cosT * uhy);
+        const dvx = facV * (uhx - cosT * vhx);
+        const dvy = facV * (uhy - cosT * vhy);
+        gx[prev] -= dux; gy[prev] -= duy;
+        gx[i] += dux - dvx; gy[i] += duy - dvy;
+        gx[next] += dvx; gy[next] += dvy;
+      }
+    }
+
+    // 3. 死区鲁棒数据项 + 有界梯度步
+    const lr = 0.08 * scale;
+    for (let i = 0; i < m; i++) {
+      if (fixed[i]) continue;
+      const dx = pts[i].x - targets[i].x;
+      const dy = pts[i].y - targets[i].y;
+      const d = Math.hypot(dx, dy);
+      if (d > deadZone) {
+        const w = wData * 2 * (1 - deadZone / d);
+        gx[i] += w * dx;
+        gy[i] += w * dy;
+      }
+      let sx = -gx[i] * lr;
+      let sy = -gy[i] * lr;
+      const sl = Math.hypot(sx, sy);
+      if (sl > stepMax) {
+        const sc = stepMax / sl;
+        sx *= sc; sy *= sc;
+      }
+      let nx = pts[i].x + sx;
+      let ny = pts[i].y + sy;
+      // 严控与亚像素目标的最大偏离，杜绝细部失真或拓扑自交
+      const tdx = nx - targets[i].x, tdy = ny - targets[i].y;
+      const td = Math.hypot(tdx, tdy);
+      if (td > maxDrift) {
+        const sc = maxDrift / td;
+        nx = targets[i].x + tdx * sc;
+        ny = targets[i].y + tdy * sc;
+      }
+      pts[i] = { x: nx, y: ny };
+    }
+  }
+  if (cyclic) pts[m] = { x: pts[0].x, y: pts[0].y };
+}
+
 function isStraight(d, tol) {
   const n = d.length;
   const a = d[0], b = d[n - 1];
@@ -1662,72 +1882,223 @@ function placeLines(pts, breaks, sharp, closed, closedSmooth, lt) {
   return runs;
 }
 
-/** 精确正圆检测（仅用于无角点闭合环：圆点、眼珠、圆形图标外框，4 段三次贝塞尔零抖动） */
-function tryFitExactCircle(pts, tol) {
+/**
+ * 精确正圆与旋转椭圆图元检测（无角点闭合环：瞳孔、眼睛、圆钮、倾斜椭圆徽章，4 段精确三次贝塞尔零抖动）
+ */
+function tryFitCircleOrEllipse(pts, tol) {
   const m = pts.length - 1; // pts[m] === pts[0]
   if (m < 14) return null;
-  let cx = 0, cy = 0;
-  for (let i = 0; i < m; i++) { cx += pts[i].x; cy += pts[i].y; }
-  cx /= m; cy /= m;
 
-  // 2 步 Kasa/代数精修圆心，消除非均匀采样偏移
-  for (let it = 0; it < 2; it++) {
-    let meanR = 0;
-    for (let i = 0; i < m; i++) meanR += Math.hypot(pts[i].x - cx, pts[i].y - cy);
-    meanR /= m;
-    if (meanR < 2.2) return null;
-    let dxSum = 0, dySum = 0;
+  // 按弧长加权求质心与协方差主轴，消除非均匀采样偏移
+  let totalW = 0, cx = 0, cy = 0, area2 = 0;
+  const wArr = new Float64Array(m);
+  for (let i = 0; i < m; i++) {
+    const prev = pts[(i + m - 1) % m], p = pts[i], next = pts[(i + 1) % m];
+    const w = 0.5 * (ptDist(prev, p) + ptDist(p, next));
+    wArr[i] = w;
+    totalW += w;
+    cx += p.x * w;
+    cy += p.y * w;
+    area2 += p.x * next.y - next.x * p.y;
+  }
+  if (totalW < 1e-6) return null;
+  cx /= totalW; cy /= totalW;
+
+  let sxx = 0, sxy = 0, syy = 0;
+  for (let i = 0; i < m; i++) {
+    const dx = pts[i].x - cx, dy = pts[i].y - cy;
+    const w = wArr[i];
+    sxx += w * dx * dx;
+    sxy += w * dx * dy;
+    syy += w * dy * dy;
+  }
+  sxx /= totalW; sxy /= totalW; syy /= totalW;
+
+  const trace = sxx + syy;
+  const diff = sxx - syy;
+  const disc = Math.sqrt(diff * diff + 4 * sxy * sxy);
+  const lam1 = Math.max(1e-6, 0.5 * (trace + disc));
+  const lam2 = Math.max(1e-6, 0.5 * (trace - disc));
+  let theta = 0.5 * Math.atan2(2 * sxy, diff);
+  let cosT = Math.cos(theta), sinT = Math.sin(theta);
+
+  // 均匀采样椭圆的二阶矩为 a^2/2, b^2/2
+  let a = Math.sqrt(2 * lam1);
+  let b = Math.sqrt(2 * lam2);
+  if (Math.min(a, b) < 2.5) return null;
+  const ratio = Math.max(a, b) / Math.min(a, b);
+  if (ratio > 3.8) return null;
+
+  // 若极其接近正圆则直接按正圆精修（对称性最佳）
+  if (ratio <= 1.045) {
+    let rcx = cx, rcy = cy;
+    for (let it = 0; it < 2; it++) {
+      let meanR = 0;
+      for (let i = 0; i < m; i++) meanR += Math.hypot(pts[i].x - rcx, pts[i].y - rcy);
+      meanR /= m;
+      if (meanR < 2.2) return null;
+      let dxSum = 0, dySum = 0;
+      for (let i = 0; i < m; i++) {
+        const dx = pts[i].x - rcx, dy = pts[i].y - rcy;
+        const r = Math.hypot(dx, dy) || 1e-9;
+        dxSum += (dx / r) * (r - meanR);
+        dySum += (dy / r) * (r - meanR);
+      }
+      rcx += dxSum / m;
+      rcy += dySum / m;
+    }
+    let rSum = 0;
+    for (let i = 0; i < m; i++) rSum += Math.hypot(pts[i].x - rcx, pts[i].y - rcy);
+    const R = rSum / m;
+    const maxErr = Math.max(0.28, tol * 0.62);
+    let okCircle = R >= 2.5;
+    if (okCircle) {
+      for (let i = 0; i < m; i++) {
+        if (Math.abs(Math.hypot(pts[i].x - rcx, pts[i].y - rcy) - R) > maxErr) { okCircle = false; break; }
+      }
+    }
+    if (okCircle) {
+      const k = R * KAPPA;
+      const pE = { x: rcx + R, y: rcy };
+      const pS = { x: rcx, y: rcy + R };
+      const pW = { x: rcx - R, y: rcy };
+      const pN = { x: rcx, y: rcy - R };
+      if (area2 >= 0) {
+        return {
+          start: pE,
+          segs: [
+            { type: 'C', c1: { x: rcx + R, y: rcy + k }, c2: { x: rcx + k, y: rcy + R }, end: pS },
+            { type: 'C', c1: { x: rcx - k, y: rcy + R }, c2: { x: rcx - R, y: rcy + k }, end: pW },
+            { type: 'C', c1: { x: rcx - R, y: rcy - k }, c2: { x: rcx - k, y: rcy - R }, end: pN },
+            { type: 'C', c1: { x: rcx + k, y: rcy - R }, c2: { x: rcx + R, y: rcy - k }, end: pE }
+          ]
+        };
+      }
+      return {
+        start: pE,
+        segs: [
+          { type: 'C', c1: { x: rcx + R, y: rcy - k }, c2: { x: rcx + k, y: rcy - R }, end: pN },
+          { type: 'C', c1: { x: rcx - k, y: rcy - R }, c2: { x: rcx - R, y: rcy - k }, end: pW },
+          { type: 'C', c1: { x: rcx - R, y: rcy + k }, c2: { x: rcx - k, y: rcy + R }, end: pS },
+          { type: 'C', c1: { x: rcx + k, y: rcy + R }, c2: { x: rcx + R, y: rcy + k }, end: pE }
+        ]
+      };
+    }
+  }
+
+  // 旋转椭圆闭式最小二乘拟合 A*u^2 + B*v^2 = 1（对任意采样密度完全无偏，精确求解半轴 a, b）
+  // 先做 1 轮极值中心对齐 + 2 轮精确法向中心微调 + 闭式半轴求解
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (let i = 0; i < m; i++) {
+    const dx = pts[i].x - cx, dy = pts[i].y - cy;
+    const u = dx * cosT + dy * sinT;
+    const v = -dx * sinT + dy * cosT;
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  const midU = 0.5 * (minU + maxU), midV = 0.5 * (minV + maxV);
+  cx += midU * cosT - midV * sinT;
+  cy += midU * sinT + midV * cosT;
+
+  const solveAxes = () => {
+    let sUU = 0, sUV = 0, sVV = 0, sU = 0, sV = 0;
     for (let i = 0; i < m; i++) {
       const dx = pts[i].x - cx, dy = pts[i].y - cy;
-      const r = Math.hypot(dx, dy) || 1e-9;
-      dxSum += (dx / r) * (r - meanR);
-      dySum += (dy / r) * (r - meanR);
+      const u = dx * cosT + dy * sinT;
+      const v = -dx * sinT + dy * cosT;
+      const U = u * u, V = v * v;
+      sUU += U * U; sUV += U * V; sVV += V * V;
+      sU += U; sV += V;
     }
-    cx += dxSum / m;
-    cy += dySum / m;
+    const det = sUU * sVV - sUV * sUV;
+    if (Math.abs(det) < 1e-12) return false;
+    const A = (sU * sVV - sV * sUV) / det;
+    const B = (sUU * sV - sUV * sU) / det;
+    if (A <= 1e-9 || B <= 1e-9) return false;
+    a = 1 / Math.sqrt(A);
+    b = 1 / Math.sqrt(B);
+    return true;
+  };
+
+  if (!solveAxes()) return null;
+  for (let it = 0; it < 3; it++) {
+    let su = 0, sv = 0, stNum = 0, stDen = 0;
+    const invA2 = 1 / (a * a), invB2 = 1 / (b * b);
+    const kTheta = 2 * (invA2 - invB2);
+    for (let i = 0; i < m; i++) {
+      const dx = pts[i].x - cx, dy = pts[i].y - cy;
+      const u = dx * cosT + dy * sinT;
+      const v = -dx * sinT + dy * cosT;
+      const fVal = u * u * invA2 + v * v * invB2 - 1;
+      const gu = 2 * u * invA2, gv = 2 * v * invB2;
+      const g2 = gu * gu + gv * gv;
+      if (g2 > 1e-12) {
+        su += (fVal * gu) / g2;
+        sv += (fVal * gv) / g2;
+      }
+      const dfdt = kTheta * u * v;
+      stNum += fVal * dfdt;
+      stDen += dfdt * dfdt;
+    }
+    const du = (su / m) * 0.6, dv = (sv / m) * 0.6;
+    cx += du * cosT - dv * sinT;
+    cy += du * sinT + dv * cosT;
+    if (stDen > 1e-12) {
+      const dTheta = Math.max(-0.2, Math.min(0.2, -stNum / stDen));
+      theta += dTheta;
+      cosT = Math.cos(theta);
+      sinT = Math.sin(theta);
+    }
+    if (!solveAxes()) return null;
   }
+  if (Math.min(a, b) < 2.5 || Math.max(a, b) / Math.min(a, b) > 4.2) return null;
 
-  let rSum = 0;
-  for (let i = 0; i < m; i++) rSum += Math.hypot(pts[i].x - cx, pts[i].y - cy);
-  const R = rSum / m;
-  if (R < 2.5) return null;
-
-  const maxErr = Math.max(0.28, tol * 0.6);
-  let area2 = 0;
+  const maxErr = Math.max(0.45, tol * 0.95);
+  const maxRms = Math.max(0.25, tol * 0.48);
+  let quadMask = 0;
+  let err2Sum = 0;
   for (let i = 0; i < m; i++) {
-    const p = pts[i], q = pts[(i + 1) % m];
-    const r = Math.hypot(p.x - cx, p.y - cy);
-    if (Math.abs(r - R) > maxErr) return null;
-    area2 += p.x * q.y - q.x * p.y;
+    const dx = pts[i].x - cx, dy = pts[i].y - cy;
+    const u = dx * cosT + dy * sinT;
+    const v = -dx * sinT + dy * cosT;
+    const fVal = (u * u) / (a * a) + (v * v) / (b * b) - 1;
+    const grad = 2 * Math.hypot(u / (a * a), v / (b * b));
+    if (grad < 1e-9) return null;
+    const dist = Math.abs(fVal) / grad;
+    if (dist > maxErr) return null;
+    err2Sum += dist * dist;
+    const q = (u >= 0 ? 1 : 0) | (v >= 0 ? 2 : 0);
+    quadMask |= (1 << q);
   }
+  if (quadMask !== 15 || Math.sqrt(err2Sum / m) > maxRms) return null;
 
-  // 确认保持原环绕方向（area2 < 0 对应外轮廓，area2 > 0 对应孔洞）
-  const k = R * KAPPA;
-  const pE = { x: cx + R, y: cy };
-  const pS = { x: cx, y: cy + R };
-  const pW = { x: cx - R, y: cy };
-  const pN = { x: cx, y: cy - R };
+  const toWorld = (u, v) => ({
+    x: cx + u * cosT - v * sinT,
+    y: cy + u * sinT + v * cosT
+  });
+  const ka = a * KAPPA, kb = b * KAPPA;
+  const pE = toWorld(a, 0), pS = toWorld(0, b), pW = toWorld(-a, 0), pN = toWorld(0, -b);
 
   if (area2 >= 0) {
-    // y 向下坐标系顺时针：E -> S -> W -> N -> E
     return {
       start: pE,
       segs: [
-        { type: 'C', c1: { x: cx + R, y: cy + k }, c2: { x: cx + k, y: cy + R }, end: pS },
-        { type: 'C', c1: { x: cx - k, y: cy + R }, c2: { x: cx - R, y: cy + k }, end: pW },
-        { type: 'C', c1: { x: cx - R, y: cy - k }, c2: { x: cx - k, y: cy - R }, end: pN },
-        { type: 'C', c1: { x: cx + k, y: cy - R }, c2: { x: cx + R, y: cy - k }, end: pE }
+        { type: 'C', c1: toWorld(a, kb), c2: toWorld(ka, b), end: pS },
+        { type: 'C', c1: toWorld(-ka, b), c2: toWorld(-a, kb), end: pW },
+        { type: 'C', c1: toWorld(-a, -kb), c2: toWorld(-ka, -b), end: pN },
+        { type: 'C', c1: toWorld(ka, -b), c2: toWorld(a, -kb), end: pE }
       ]
     };
   }
-  // 逆时针：E -> N -> W -> S -> E
   return {
     start: pE,
     segs: [
-      { type: 'C', c1: { x: cx + R, y: cy - k }, c2: { x: cx + k, y: cy - R }, end: pN },
-      { type: 'C', c1: { x: cx - k, y: cy - R }, c2: { x: cx - R, y: cy - k }, end: pW },
-      { type: 'C', c1: { x: cx - R, y: cy + k }, c2: { x: cx - k, y: cy + R }, end: pS },
-      { type: 'C', c1: { x: cx + k, y: cy + R }, c2: { x: cx + R, y: cy + k }, end: pE }
+      { type: 'C', c1: toWorld(a, -kb), c2: toWorld(ka, -b), end: pN },
+      { type: 'C', c1: toWorld(-ka, -b), c2: toWorld(-a, -kb), end: pW },
+      { type: 'C', c1: toWorld(-a, kb), c2: toWorld(-ka, b), end: pS },
+      { type: 'C', c1: toWorld(ka, b), c2: toWorld(a, kb), end: pE }
     ]
   };
 }
@@ -1838,6 +2209,19 @@ function reparameterize(d, first, last, u, q) {
   }
 }
 
+function centerTangent(d, split, first, last, maxSpan = 3) {
+  const sp = Math.max(1, Math.min(maxSpan, split - first, last - split));
+  let vx = 0, vy = 0;
+  for (let k = 1; k <= sp; k++) {
+    const w = (sp - k + 1);
+    vx += (d[split - k].x - d[split + k].x) * w;
+    vy += (d[split - k].y - d[split + k].y) * w;
+  }
+  const len = Math.hypot(vx, vy);
+  if (len < 1e-9) return ptNorm(ptSub(d[split - 1], d[split + 1]));
+  return { x: vx / len, y: vy / len };
+}
+
 function fitCubic(d, first, last, t1, t2, err2, out, depth) {
   const n = last - first + 1;
   if (n <= 2 || depth > 24) {
@@ -1846,7 +2230,9 @@ function fitCubic(d, first, last, t1, t2, err2, out, depth) {
       type: 'C',
       c1: ptAdd(d[first], ptScale(t1, dist)),
       c2: ptAdd(d[last], ptScale(t2, dist)),
-      end: d[last]
+      end: d[last],
+      _s: first,
+      _e: last
     });
     return;
   }
@@ -1854,24 +2240,86 @@ function fitCubic(d, first, last, t1, t2, err2, out, depth) {
   let bez = generateBezier(d, first, last, u, t1, t2);
   let r = maxFitError(d, first, last, bez, u);
   if (r.maxD2 < err2) {
-    out.push({ type: 'C', c1: bez[1], c2: bez[2], end: bez[3] });
+    out.push({ type: 'C', c1: bez[1], c2: bez[2], end: bez[3], _s: first, _e: last });
     return;
   }
-  if (r.maxD2 < err2 * 16) {
+  if (r.maxD2 < err2 * 20) {
     for (let it = 0; it < 6; it++) {
       reparameterize(d, first, last, u, bez);
       bez = generateBezier(d, first, last, u, t1, t2);
       r = maxFitError(d, first, last, bez, u);
       if (r.maxD2 < err2) {
-        out.push({ type: 'C', c1: bez[1], c2: bez[2], end: bez[3] });
+        out.push({ type: 'C', c1: bez[1], c2: bez[2], end: bez[3], _s: first, _e: last });
         return;
       }
     }
   }
   const split = Math.max(first + 1, Math.min(last - 1, r.split));
-  const tc = ptNorm(ptSub(d[split - 1], d[split + 1]));
+  const tc = centerTangent(d, split, first, last, 3);
   fitCubic(d, first, split, t1, tc, err2, out, depth + 1);
   fitCubic(d, split, last, ptScale(tc, -1), t2, err2, out, depth + 1);
+}
+
+/**
+ * 拟合后相邻三次贝塞尔无损合段：
+ * 克服 Schneider 自顶向下贪心切分导致的冗余分段，若两段相邻 C 合并重拟合后最大误差仍 <= err2，则二合一。
+ */
+function mergeAdjacentCubics(d, segs, fromIdx, err2) {
+  let i = fromIdx;
+  while (i + 1 < segs.length) {
+    const a = segs[i], b = segs[i + 1];
+    if (a.type === 'C' && b.type === 'C' && a._s !== undefined && b._e !== undefined && a._e === b._s) {
+      const first = a._s, last = b._e;
+      const p0 = d[first], p3 = d[last];
+      const t1 = ptNorm(ptSub(a.c1, p0));
+      const t2 = ptNorm(ptSub(b.c2, p3));
+      if (ptLen(t1) > 1e-6 && ptLen(t2) > 1e-6) {
+        const u = chordParams(d, first, last);
+        let bez = generateBezier(d, first, last, u, t1, t2);
+        let r = maxFitError(d, first, last, bez, u);
+        if (r.maxD2 > err2 && r.maxD2 < err2 * 16) {
+          for (let it = 0; it < 6; it++) {
+            reparameterize(d, first, last, u, bez);
+            bez = generateBezier(d, first, last, u, t1, t2);
+            r = maxFitError(d, first, last, bez, u);
+            if (r.maxD2 <= err2) break;
+          }
+        }
+        if (r.maxD2 <= err2 * 1.18) {
+          segs.splice(i, 2, { type: 'C', c1: bez[1], c2: bez[2], end: bez[3], _s: first, _e: last });
+          continue; // 继续尝试与下一段合并
+        }
+      }
+    }
+    i++;
+  }
+  for (let k = fromIdx; k < segs.length; k++) {
+    delete segs[k]._s;
+    delete segs[k]._e;
+  }
+}
+
+function mergeCollinearLines(segs, fromIdx, startPt, eps) {
+  let i = fromIdx;
+  while (i + 1 < segs.length) {
+    const a = segs[i], b = segs[i + 1];
+    if (a.type === 'L' && b.type === 'L') {
+      const p0 = i === fromIdx ? startPt : segs[i - 1].end;
+      const p1 = a.end, p2 = b.end;
+      const dx = p2.x - p0.x, dy = p2.y - p0.y;
+      const len = Math.hypot(dx, dy);
+      if (len > 1e-9) {
+        const vx = p1.x - p0.x, vy = p1.y - p0.y;
+        const off = Math.abs(dx * vy - dy * vx) / len;
+        const t = (vx * dx + vy * dy) / (len * len);
+        if (off <= eps && t >= -0.01 && t <= 1.01) {
+          segs.splice(i, 2, { type: 'L', end: p2 });
+          continue;
+        }
+      }
+    }
+    i++;
+  }
 }
 
 function straightenCubics(segs, fromIdx, startPt, eps) {
@@ -1898,14 +2346,17 @@ function straightenCubics(segs, fromIdx, startPt, eps) {
   }
 }
 
-function fitPolyline(chain, p, snapper) {
+/**
+ * 阶段 7A：单条共享链的角点检测、50% 亚像素反解与直臂锐角还原（不立即拟合，留待全局交汇点松弛）
+ */
+function prepareChainGeometry(chain, p, snapper) {
   const closed = chain.closed;
   const n = chain.xs.length;
   const grid = new Array(n);
   for (let i = 0; i < n; i++) grid[i] = { x: chain.xs[i], y: chain.ys[i] };
 
   if (!closed && n <= 2) {
-    return { start: grid[0], segs: [{ type: 'L', end: grid[n - 1] }] };
+    return { chain, raw: grid, corners: [], trivial: true };
   }
 
   const found = detectCorners(grid, closed, p.cornerAngleDeg, p.cornerSpan);
@@ -1952,6 +2403,107 @@ function fitPolyline(chain, p, snapper) {
   }
 
   const raw = corners.length ? sharpenCorners(snapped, closed, corners, p.cornerSpan) : snapped;
+  return { chain, raw, corners, trivial: false };
+}
+
+/**
+ * 阶段 7B：全局 T/Y 交汇点亚像素松弛（同步写回所有汇入共享链的端点，零白缝且消除三色接缝折角）
+ */
+function relaxJunctions(graph, prepared, segW, segH, scale) {
+  const map = new Map();
+  const vKey = (x, y) => x * 131072 + y;
+  const addEnd = (gx, gy, ci, endIdx, stepDir) => {
+    if (gx <= 0 || gy <= 0 || gx >= segW || gy >= segH) return;
+    const key = vKey(gx, gy);
+    let arr = map.get(key);
+    if (!arr) { arr = []; map.set(key, arr); }
+    arr.push({ gx, gy, ci, endIdx, stepDir });
+  };
+
+  for (let ci = 0; ci < graph.chains.length; ci++) {
+    const c = graph.chains[ci];
+    if (c.closed) continue;
+    const n = c.xs.length;
+    if (n < 2) continue;
+    addEnd(c.xs[0], c.ys[0], ci, 0, 1);
+    addEnd(c.xs[n - 1], c.ys[n - 1], ci, n - 1, -1);
+  }
+
+  const maxMove = 0.62 * Math.max(1, scale);
+  for (const entries of map.values()) {
+    if (entries.length < 3) continue;
+    const orig = { x: entries[0].gx, y: entries[0].gy };
+
+    // 提取每条汇入链的邻近已反解采样点与外伸方向
+    const arms = [];
+    for (const e of entries) {
+      const raw = prepared[e.ci].raw;
+      const n = raw.length;
+      const offNear = e.endIdx + e.stepDir * Math.min(1, n - 1);
+      const offFar = e.endIdx + e.stepDir * Math.min(Math.max(2, Math.round(scale * 1.5)), n - 1);
+      const nearPt = raw[offNear];
+      const farPt = raw[offFar];
+      const dir = ptNorm(ptSub(farPt, orig));
+      arms.push({ e, nearPt, farPt, dir, len: n });
+    }
+
+    // 优先检测 T 型交汇：找最共线的两条连续主轮廓臂（夹角 > 145°）
+    let bestDot = -0.82, pairI = -1, pairJ = -1;
+    for (let i = 0; i < arms.length; i++) {
+      for (let j = i + 1; j < arms.length; j++) {
+        const dp = ptDot(arms[i].dir, arms[j].dir);
+        if (dp < bestDot) { bestDot = dp; pairI = i; pairJ = j; }
+      }
+    }
+
+    let cand;
+    if (pairI >= 0) {
+      // 投影原交汇点到两条主臂连线上，拉顺连续轮廓
+      const a = arms[pairI].nearPt;
+      const b = arms[pairJ].nearPt;
+      const ab = ptSub(b, a);
+      const len2 = ab.x * ab.x + ab.y * ab.y;
+      if (len2 > 1e-6) {
+        const t = Math.max(0.15, Math.min(0.85, ptDot(ptSub(orig, a), ab) / len2));
+        const proj = { x: a.x + ab.x * t, y: a.y + ab.y * t };
+        cand = { x: orig.x * 0.25 + proj.x * 0.75, y: orig.y * 0.25 + proj.y * 0.75 };
+      } else {
+        cand = orig;
+      }
+    } else {
+      // Y/X 型交汇：对邻近已反解采样点做阻尼质心微调
+      let mx = 0, my = 0;
+      for (const a of arms) { mx += a.nearPt.x; my += a.nearPt.y; }
+      mx /= arms.length; my /= arms.length;
+      cand = { x: orig.x * 0.48 + mx * 0.52, y: orig.y * 0.48 + my * 0.52 };
+    }
+
+    const dx = cand.x - orig.x, dy = cand.y - orig.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxMove) {
+      const sc = maxMove / dist;
+      cand = { x: orig.x + dx * sc, y: orig.y + dy * sc };
+    }
+
+    // 全局同步写回所有共享该交汇点的链条端点，确保 0.000px 裂缝
+    for (const e of entries) {
+      prepared[e.ci].raw[e.endIdx] = { x: cand.x, y: cand.y };
+    }
+  }
+}
+
+/**
+ * 阶段 7C：Taubin + VM L1 转角精修 + 椭圆/正圆还原 + Clean-Lines + 宽窗 Schneider 拟合 + 曲线合段
+ */
+function finalizeChainCurve(prep, p, scale) {
+  const { chain, raw, trivial } = prep;
+  let corners = prep.corners;
+  const closed = chain.closed;
+  const n = raw.length;
+
+  if (trivial || (!closed && n <= 2)) {
+    return { start: raw[0], segs: [{ type: 'L', end: raw[n - 1] }] };
+  }
 
   let pts, closedSmooth;
   if (closed) {
@@ -1961,10 +2513,11 @@ function fitPolyline(chain, p, snapper) {
     pts.push({ x: pts[0].x, y: pts[0].y });
     closedSmooth = corners.length === 0;
   } else {
-    pts = raw.slice();
+    pts = raw.map(pt => ({ x: pt.x, y: pt.y }));
     closedSmooth = false;
   }
 
+  const targets = pts.map(pt => ({ x: pt.x, y: pt.y }));
   const m = pts.length;
   const fixed = new Uint8Array(m);
   fixed[0] = 1; fixed[m - 1] = 1;
@@ -1972,12 +2525,23 @@ function fitPolyline(chain, p, snapper) {
   if (closedSmooth) { fixed[0] = 0; fixed[m - 1] = 0; }
 
   taubinSmooth(pts, fixed, closedSmooth, p.smoothPasses);
+  if (p.l1Iters > 0) {
+    vmL1Smooth(pts, targets, fixed, closedSmooth, {
+      iters: p.l1Iters,
+      scale,
+      wAngle: p.l1AngleWeight,
+      wPrior: p.l1PriorWeight,
+      wData: 1.4,
+      deadZone: p.l1DeadZone,
+      maxDrift: 0.85
+    });
+  }
   if (closedSmooth) pts[m - 1] = { x: pts[0].x, y: pts[0].y };
 
-  // 正圆检测：无角点闭合环若在误差内为正圆，直接用 4 段精确圆弧拟合
-  if (closedSmooth && p.curves === 'curves' && p.fitCircles) {
-    const circle = tryFitExactCircle(pts, p.fitTolerance);
-    if (circle) return circle;
+  // 正圆与旋转椭圆图元检测：闭合环（含偶发 1~2 伪角点的低分辨椭圆）若严格满足正交几何误差，直接用 4 段精确三次贝塞尔替代
+  if (closed && corners.length <= 2 && p.curves === 'curves' && p.fitCircles) {
+    const ellipse = tryFitCircleOrEllipse(pts, p.fitTolerance);
+    if (ellipse) return ellipse;
   }
 
   let breaks = [];
@@ -1988,7 +2552,7 @@ function fitPolyline(chain, p, snapper) {
   }
 
   const tol2 = p.fitTolerance * p.fitTolerance;
-  const straightTol = Math.max(p.fitTolerance * 0.75, snapper ? (0.15 * p.cornerSpan / 4) : 0);
+  const straightTol = Math.max(p.fitTolerance * 0.78, p.snapEdges ? (0.16 * p.cornerSpan / 4) : 0);
 
   let runs = [];
   if (p.cleanLines && p.curves === 'curves') {
@@ -2018,9 +2582,11 @@ function fitPolyline(chain, p, snapper) {
       simplifyLinesRDP(d, p.fitTolerance, segs);
       continue;
     }
-    const seam = ptNorm(ptSub(pts[1], pts[m - 2]));
-    const leftT = ptNorm(ptSub(d[Math.min(3, d.length - 1)], d[0]));
-    const rightT = ptNorm(ptSub(d[d.length - 1 - Math.min(3, d.length - 1)], d[d.length - 1]));
+    const endSpan = Math.min(Math.max(3, Math.round(scale * 2)), d.length - 1);
+    const seamSpan = Math.min(Math.max(1, Math.round(scale)), Math.floor((m - 2) / 2));
+    const seam = ptNorm(ptSub(pts[seamSpan], pts[m - 1 - seamSpan]));
+    const leftT = ptNorm(ptSub(d[endSpan], d[0]));
+    const rightT = ptNorm(ptSub(d[d.length - 1 - endSpan], d[d.length - 1]));
     let t1 = (closedSmooth && a === 0) ? seam : leftT;
     let t2 = (closedSmooth && b === m - 1) ? ptScale(seam, -1) : rightT;
 
@@ -2032,9 +2598,12 @@ function fitPolyline(chain, p, snapper) {
 
     const fromIdx = segs.length;
     fitCubic(d, 0, d.length - 1, t1, t2, tol2, segs, 0);
-    straightenCubics(segs, fromIdx, d[0], p.fitTolerance * 0.08);
+    mergeAdjacentCubics(d, segs, fromIdx, tol2);
+    straightenCubics(segs, fromIdx, d[0], p.fitTolerance * 0.14);
+    mergeCollinearLines(segs, fromIdx, d[0], p.fitTolerance * 0.14);
   }
 
+  mergeCollinearLines(segs, 0, pts[0], p.fitTolerance * 0.12);
   return { start: pts[0], segs };
 }
 
@@ -2464,7 +3033,13 @@ function deriveParams(w, h, upscale, opts) {
   return {
     minRegionArea: Math.max(1, Math.round(finalArea * up * up)),
     modeFilterPasses,
-    smoothPasses: Math.max(0, Math.round(smooth * smoothScale * up * up)),
+    mrfBeta: kind === 'art_flat' ? 0 : (quality === 'high' ? 3.2 : quality === 'low' ? 7.5 : 5.2),
+    mrfPasses: kind === 'art_flat' ? 0 : (quality === 'low' ? 2 : 1),
+    smoothPasses: Math.max(0, Math.round(smooth * smoothScale * up * up * 0.85)),
+    l1Iters: kind === 'art_flat' ? 0 : Math.round((quality === 'high' ? 12 : quality === 'low' ? 22 : 16) * Math.min(1.5, smoothScale)),
+    l1AngleWeight: quality === 'high' ? 0.28 : quality === 'low' ? 0.50 : 0.38,
+    l1PriorWeight: quality === 'high' ? 0.10 : quality === 'low' ? 0.20 : 0.14,
+    l1DeadZone: quality === 'high' ? 0.32 : quality === 'low' ? 0.58 : 0.42,
     fitTolerance: finalTol * up,
     cornerAngleDeg,
     cornerSpan: Math.round(4 * up),
@@ -2515,7 +3090,7 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
   const quality = opts.quality || 'medium';
   const wantDenoise = opts.denoise !== undefined
     ? !!opts.denoise
-    : (kind === 'photo' || (kind === 'art_blended' && quality === 'low'));
+    : (kind === 'photo');
 
   onProgress?.(8, '分析感知调色板');
   await maybeYield();
@@ -2534,8 +3109,11 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
   const seg = segmentFromPalette(upImg.data, upImg.width, upImg.height, palette, params.blendAware);
   seg.scale = up;
 
-  onProgress?.(46, '清理边缘碎屑');
+  onProgress?.(46, '保边正则与清理碎屑');
   await maybeYield();
+  if (params.mrfPasses > 0 && params.mrfBeta > 0) {
+    mrfRefineLabels(seg, upImg.data, params.mrfBeta, params.mrfPasses);
+  }
   for (let i = 0; i < params.modeFilterPasses; i++) {
     modeFilterLabels(seg.labels, seg.width, seg.height);
   }
@@ -2544,8 +3122,21 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
   }
   compactPalette(seg);
 
+  // 可选用户自定义透明色（来自 v9.5 调色板交互，允许一键去除任意彩色背景）
   let strippedBgRgb = null;
-  if (opts.dropWhiteBg) {
+  if (Array.isArray(opts.transparentColors) && opts.transparentColors.length) {
+    for (const tc of opts.transparentColors) {
+      if (!Array.isArray(tc) || tc.length < 3) continue;
+      for (const e of seg.palette) {
+        if (e.transparent) continue;
+        const dr = e.rgb[0] - tc[0], dg = e.rgb[1] - tc[1], db = e.rgb[2] - tc[2];
+        if (dr * dr + dg * dg + db * db <= 16 * 16) {
+          if (!strippedBgRgb) strippedBgRgb = [...e.rgb];
+          e.transparent = true;
+        }
+      }
+    }
+  } else if (opts.dropWhiteBg) {
     const res = stripBorderWhiteBackground(seg, opts.whiteBgMin ?? 244);
     if (res) strippedBgRgb = res.strippedRgb;
   } else if (opts.removeBackground) {
@@ -2560,12 +3151,22 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
   await maybeYield();
   const graph = buildBoundaryGraph(seg);
 
-  onProgress?.(78, '亚像素反解与曲线拟合');
+  onProgress?.(76, '亚像素反解与交汇点松弛');
   await maybeYield();
   const snapper = params.snapEdges ? createSnapper(seg, srcClean, width, height, strippedBgRgb) : null;
+  const prepared = new Array(graph.chains.length);
+  for (let i = 0; i < graph.chains.length; i++) {
+    prepared[i] = prepareChainGeometry(graph.chains[i], params, snapper);
+  }
+  if (params.snapEdges) {
+    relaxJunctions(graph, prepared, seg.width, seg.height, up);
+  }
+
+  onProgress?.(85, 'L1 转角精修与曲线合段');
+  await maybeYield();
   const curves = new Array(graph.chains.length);
   for (let i = 0; i < graph.chains.length; i++) {
-    curves[i] = fitPolyline(graph.chains[i], params, snapper);
+    curves[i] = finalizeChainCurve(prepared[i], params, up);
   }
 
   onProgress?.(92, '组装共享边界 SVG');

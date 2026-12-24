@@ -254,4 +254,34 @@ const ok = (cond, msg) => {
   ok(hasGroup && hasStroke015, 'v10.3 cutout 输出 <g id="#rrggbbff"> 分组与默认 0.15 描边补偿');
 }
 
+/* 8. v10.4 回归：同色多独立图形（含带孔图形）按单图形发射独立 <path> 并归入同一 <g id="#rrggbbff">，方便 AI/Figma 单独拖拽 */
+{
+  const w = 180, h = 120;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let r = 255, g = 255, b = 255;
+      // 左侧带孔圆环（深红棕 #4b221c）
+      const d1 = Math.hypot(x - 50, y - 60);
+      if (d1 <= 28 && d1 >= 14) { r = 75; g = 34; b = 28; }
+      // 右侧独立实心圆（同色 #4b221c）
+      const d2 = Math.hypot(x - 130, y - 60);
+      if (d2 <= 22) { r = 75; g = 34; b = 28; }
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255;
+    }
+  }
+  const res = await vectorizePrecision(rgba, w, h, {
+    kind: 'art_blended', quality: 'medium', layout: 'cutout',
+    dropWhiteBg: true, strokeComp: true, yieldUI: false
+  });
+  const brownGroup = res.svg.match(/<g id="#[0-9a-f]{6}ff">([\s\S]*?)<\/g>/gi) || [];
+  const targetG = brownGroup.find(g => !/id="#f[0-9a-f]{5}ff"/i.test(g)) || '';
+  const innerPaths = targetG.match(/<path\b[^>]*>/gi) || [];
+  const hasHolePath = innerPaths.some(p => (p.match(/M/g) || []).length >= 2);
+  const hasSolidPath = innerPaths.some(p => (p.match(/M/g) || []).length === 1);
+  ok(innerPaths.length === 2 && hasHolePath && hasSolidPath,
+    `v10.4 同色双图形拆分为 2 条独立 <path>（带孔圆环 + 实心圆）并归入同一 <g>（实得 ${innerPaths.length}）`);
+}
+
 process.exit(fail ? 1 : 0);

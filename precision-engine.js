@@ -504,7 +504,7 @@ function pruneBlendColors(pal, total, rgba, w, h, quality = 'medium') {
           const cb = list[b].rgb;
           const d2 = blendDist2Rgb(v[0], v[1], v[2], ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], 0.04, 0.96);
           if (d2 >= 0 && d2 < distThr2) { isBlend = true; break outer; }
-          // v10.3: 夹层 JPEG 4:2:0 晕边剔除 —— 几乎零内点且同时紧贴 (a,b) 两主色边界时，放宽垂距至 30
+          // 夹层 JPEG 4:2:0 晕边剔除：几乎零内点且同时紧贴 (a,b) 两主色边界时，放宽垂距至 30
           if (isUltraThin && spatial && d2 >= 0 && d2 < ultraThr2) {
             const oa = origIdx[a], ob = origIdx[b], st = spatial.stride;
             let bSum = 0;
@@ -598,9 +598,9 @@ function evaluatePalette(pb, palette, radius, blends, accentDE, accentMinW) {
 }
 
 /**
- * v10.3 空间感知未覆盖实体色块检测（统一守卫 okBlend 与 accentBuckets）：
+ * 空间感知未覆盖实体色块检测（统一守卫 okBlend 与 accentBuckets）：
  * - 防止与两主色共线的真实二维实心色块（触控板、狗鼻、嘴套、腮红）被 okBlend 提前吞并；
- * - 防止沿长轮廓堆积的 JPEG 4:2:0 / AA 零内点晕边（如 3in1 的 #3362c5/#e49573）假触发 missedAccent！
+ * - 防止沿长轮廓堆积的 JPEG 4:2:0 / AA 零内点晕边假触发 missedAccent。
  */
 function hasMissedSolidPatch(rgba, w, h, palette, radius, minCores = 12, accentBucketSet = null) {
   if (!rgba || w < 6 || h < 6 || !palette.length) return false;
@@ -640,8 +640,6 @@ function hasMissedSolidPatch(rgba, w, h, palette, radius, minCores = 12, accentB
     }
   }
 
-  // 仅统计颜色平坦一致的 3×3 未覆盖实心核（剔除抗锯齿边与噪点）；
-  // 若该桶同时触发了高对比 missedAccent，阈值收紧到 4 核以保全极小高对比点缀（如红点/高光）。
   const buckets = new Uint16Array(512);
   const near = (i1, i2) => (
     Math.abs(rgba[i1] - rgba[i2]) <= 18 &&
@@ -994,8 +992,7 @@ function modeFilterLabels(labels, w, h) {
         if (cCnt[k] > bestN) { bestN = cCnt[k]; bestL = cLbl[k]; }
       }
       if (bestL !== cur && curN <= 2 && bestN >= 5) {
-        // v10.3 数字拓扑保桥守护：统计 8-邻环 (N,NE,E,SE,S,SW,W,NW) 中与 cur 同色的连通段数；
-        // 若移除中心像素会切断两个原本连通的同色弧（如 1.5~2px 细圆环/文字细笔画），拒绝翻转！
+        // 数字拓扑保桥守护：统计 8-邻环中与 cur 同色的连通段数，禁止切断 1.5~2px 细圆环/细笔画
         let isBridge = false;
         if (x > 0 && x + 1 < w && y > 0 && y + 1 < h) {
           const r0 = src[(y - 1) * w + x] === cur ? 1 : 0;
@@ -1055,10 +1052,18 @@ function mergeSmallRegions(seg, minArea, byColor) {
 
   const pLab = palette.map(e => rgbToLab(e.rgb[0], e.rgb[1], e.rgb[2]));
   const borders = new Map();
-  const addBorder = (cid, nbLbl) => {
+  const nbMaxSz = new Map();
+  const perims = new Uint32Array(sizes.length);
+  const addBorder = (cid, nbCid) => {
+    const nbLbl = compLabel[nbCid];
     let m = borders.get(cid);
     if (!m) { m = new Map(); borders.set(cid, m); }
     m.set(nbLbl, (m.get(nbLbl) || 0) + 1);
+    let sm = nbMaxSz.get(cid);
+    if (!sm) { sm = new Map(); nbMaxSz.set(cid, sm); }
+    const nsz = sizes[nbCid];
+    if (nsz > (sm.get(nbLbl) || 0)) sm.set(nbLbl, nsz);
+    perims[cid]++;
   };
 
   const lowContrastMaxArea = byColor ? minArea : Math.round(minArea * 3.0);
@@ -1068,13 +1073,14 @@ function mergeSmallRegions(seg, minArea, byColor) {
       const i = row + x;
       const cid = comp[i];
       if (sizes[cid] >= lowContrastMaxArea) continue;
-      if (x > 0 && comp[i - 1] !== cid) addBorder(cid, labels[i - 1]);
-      if (x + 1 < w && comp[i + 1] !== cid) addBorder(cid, labels[i + 1]);
-      if (y > 0 && comp[i - w] !== cid) addBorder(cid, labels[i - w]);
-      if (y + 1 < h && comp[i + w] !== cid) addBorder(cid, labels[i + w]);
+      if (x > 0 && comp[i - 1] !== cid) addBorder(cid, comp[i - 1]);
+      if (x + 1 < w && comp[i + 1] !== cid) addBorder(cid, comp[i + 1]);
+      if (y > 0 && comp[i - w] !== cid) addBorder(cid, comp[i - w]);
+      if (y + 1 < h && comp[i + w] !== cid) addBorder(cid, comp[i + w]);
     }
   }
 
+  const up = Math.max(1, seg.scale || 1);
   const highContrastKeepArea = Math.max(4, Math.round(minArea * 0.35));
   const target = new Int32Array(sizes.length).fill(-1);
 
@@ -1082,12 +1088,22 @@ function mergeSmallRegions(seg, minArea, byColor) {
     const own = compLabel[cid];
     const ownTrans = palette[own].transparent;
     const sz = sizes[cid];
+    const per = perims[cid] || 1;
+    const compactness = (4 * Math.PI * sz) / (per * per);
+    const halfThick = (2 * sz) / per;
+    const sm = nbMaxSz.get(cid);
+    // 严格有向无环（DAG）约束：小碎块只能归并到更大的邻域（或等大且编号更小），彻底杜绝相邻 1×1 碎块互换颜色死循环
+    const canAbsorbInto = (nl) => {
+      const nsz = sm ? (sm.get(nl) || 0) : 0;
+      return nsz > sz || (nsz === sz && nl < own);
+    };
     let pick = -1;
 
     if (byColor && !ownTrans) {
       if (sz >= minArea) continue;
       let bestScore = Infinity;
       for (const [nl, cnt] of nbMap.entries()) {
+        if (!canAbsorbInto(nl)) continue;
         const dl = pLab[own][0] - pLab[nl][0];
         const da = pLab[own][1] - pLab[nl][1];
         const db = pLab[own][2] - pLab[nl][2];
@@ -1095,20 +1111,35 @@ function mergeSmallRegions(seg, minArea, byColor) {
         if (sc < bestScore || (sc === bestScore && nl < pick)) { bestScore = sc; pick = nl; }
       }
     } else {
-      let bestCnt = -1;
+      // 选目标邻色时兼顾接触周长与 Lab 色差：防止深色字缘的小块深棕（ΔE=14）因白底周长略多就被吸进纯白（ΔE=88）啃出缺口
+      let bestScore = Infinity;
+      let bestBorderLbl = -1, bestBorderCnt = -1;
       for (const [nl, cnt] of nbMap.entries()) {
-        if (cnt > bestCnt || (cnt === bestCnt && nl < pick)) { bestCnt = cnt; pick = nl; }
+        if (!canAbsorbInto(nl)) continue;
+        if (cnt > bestBorderCnt || (cnt === bestBorderCnt && nl < bestBorderLbl)) {
+          bestBorderCnt = cnt; bestBorderLbl = nl;
+        }
+        if (!ownTrans && !palette[nl].transparent) {
+          const dl = pLab[own][0] - pLab[nl][0];
+          const da = pLab[own][1] - pLab[nl][1];
+          const db = pLab[own][2] - pLab[nl][2];
+          const de = Math.sqrt(dl * dl + da * da + db * db);
+          const sc = ((de + 8) * (de + 8)) / Math.max(1, cnt);
+          if (sc < bestScore || (sc === bestScore && nl < pick)) { bestScore = sc; pick = nl; }
+        }
       }
+      if (pick < 0) pick = bestBorderLbl;
       if (pick >= 0 && !ownTrans && !palette[pick].transparent) {
         const dl = pLab[own][0] - pLab[pick][0];
         const da = pLab[own][1] - pLab[pick][1];
         const db = pLab[own][2] - pLab[pick][2];
         const d2 = dl * dl + da * da + db * db;
-        // 大于标准 minArea 但属于低对比 JPEG 蚊噪/浅灰斑块（ΔE < 22）的碎片一并吸收；
-        // 高对比度小元素（ΔE > 42，如眼白高光、小红点）则放宽保护保留
+        // 仅对紧凑二维小元素（眼白高光、小红点，compactness >= 0.22）给予高对比保护；
+        // 1px 细丝/伪边（halfThick < 1.2*up）与低对比 JPEG 蚊噪一律吸收进最贴近主色
         if (sz >= minArea) {
-          if (d2 >= 22 * 22) pick = -1;
-        } else if (sz >= highContrastKeepArea && d2 > 42 * 42) {
+          const isThinFringe = sz < minArea * 2.5 && halfThick < 1.2 * up && compactness < 0.16 && d2 < 36 * 36;
+          if (!isThinFringe && d2 >= 22 * 22) pick = -1;
+        } else if (sz >= highContrastKeepArea && d2 > 42 * 42 && compactness >= 0.22) {
           pick = -1;
         }
       } else if (sz >= minArea) {
@@ -1143,10 +1174,156 @@ function compactPalette(seg) {
 }
 
 /**
- * v10.3 Flexible 逐区域内部代表色重估 + Lab 颜色聚类（Color Clustering）：
- * 对每个连通域提取远离边界的纯内部采样点（避开抗锯齿混色边缘），若该区域中位色显著偏离当前全局色
- * （且并非渐变区域），则分配精准代表色，再以 clusterDE 做加权 Lab 聚类合并肉眼相近色，
- * 兼具 Vector Magic 逐块保色精度与清爽色板（杜绝 48 个近重复色碎片）。
+ * v10.4 面积归一化局部夹层伪边 & 1px 振铃细丝无白缝吸收：
+ * - Tier 1：夹在两主色 (A, B) 之间的无厚度抗锯齿过渡带（如右狗 #e2a172 与白底之间误判成 #f5c495 的整圈伪边），
+ *   按像素在 A↔B 上的线性投影 t 逐像素归回 A 或 B；
+ * - Tier 2：紧贴主色边缘且零实心核的 1px JPEG 过冲/振铃细丝（与邻色 ΔE < 28），吸收进最贴近邻色；
+ * - 严格保护真正二维实体色块与高对比细环（如黑描边/指南针圆环）。
+ */
+function suppressSandwichedEdges(seg, upRgba) {
+  const { width: w, height: h, labels, palette } = seg;
+  const up = Math.max(1, seg.scale || 1);
+  const n = w * h;
+  if (!upRgba || upRgba.length !== n * 4 || palette.length < 3) return 0;
+
+  const origW = w / up, origH = h / up;
+  const areaScale = Math.max(1, (origW * origH) / (640 * 640));
+  const resScale = Math.sqrt(areaScale);
+  const comp = new Int32Array(n).fill(-1);
+  const stack = new Int32Array(n);
+  const pxls = [];
+  const maxThinArea = Math.round(1600 * areaScale * up * up);
+  const maxRingingArea = Math.round(420 * areaScale * up * up);
+  const maxThinIntrRatio = up >= 2 ? 0.44 : 0.24;
+  const maxThinCoreRatio = up >= 2 ? 0.16 : 0.06;
+  const maxCoreKeep = Math.max(10, Math.round(14 * areaScale * up * up));
+  const palRgb = palette.map(e => e.rgb);
+  const palLab = palette.map(e => rgbToLab(e.rgb[0], e.rgb[1], e.rgb[2]));
+  const palLen = palette.length;
+  const nbArr = new Int32Array(palLen);
+  const touched = [];
+  let reassigned = 0;
+
+  const isLocalPairBlend = (r, g, b, ca, cb, tol2) => {
+    const d2 = blendDist2Rgb(r, g, b, ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], -0.06, 1.06);
+    if (d2 < 0 || d2 > tol2) return -1;
+    const abr = cb[0] - ca[0], abg = cb[1] - ca[1], abb = cb[2] - ca[2];
+    const len2 = abr * abr + abg * abg + abb * abb;
+    if (len2 < 24 * 24) return -1;
+    return ((r - ca[0]) * abr + (g - ca[1]) * abg + (b - ca[2]) * abb) / len2;
+  };
+
+  for (let s = 0; s < n; s++) {
+    if (comp[s] !== -1) continue;
+    const own = labels[s];
+    if (!palette[own] || palette[own].transparent) { comp[s] = -2; continue; }
+    let sp = 0;
+    comp[s] = 1;
+    stack[sp++] = s;
+    pxls.length = 0;
+    touched.length = 0;
+    let intr = 0, core = 0, perim = 0;
+
+    while (sp > 0) {
+      const i = stack[--sp];
+      pxls.push(i);
+      const x = i % w, y = (i - x) / w;
+      let same4 = 0;
+      const checkNb = (ni) => {
+        const nl = labels[ni];
+        if (nl === own) {
+          same4++;
+          if (comp[ni] === -1) { comp[ni] = 1; stack[sp++] = ni; }
+        } else {
+          perim++;
+          if (palette[nl] && !palette[nl].transparent) {
+            if (nbArr[nl] === 0) touched.push(nl);
+            nbArr[nl]++;
+          }
+        }
+      };
+      if (x > 0) checkNb(i - 1); else perim++;
+      if (x + 1 < w) checkNb(i + 1); else perim++;
+      if (y > 0) checkNb(i - w); else perim++;
+      if (y + 1 < h) checkNb(i + w); else perim++;
+      if (same4 === 4) {
+        intr++;
+        const step = up;
+        if (x >= step && x + step < w && y >= step && y + step < h &&
+            labels[i - step] === own && labels[i + step] === own &&
+            labels[i - step * w] === own && labels[i + step * w] === own &&
+            labels[i - step * w - step] === own && labels[i - step * w + step] === own &&
+            labels[i + step * w - step] === own && labels[i + step * w + step] === own) {
+          core++;
+        }
+      }
+    }
+
+    const sz = pxls.length;
+    let aLbl = -1, aCnt = 0, bLbl = -1, bCnt = 0, bSum = 0;
+    let closeLbl = -1, closeCnt = 0, closeD2 = 24 * 24;
+    for (let t = 0; t < touched.length; t++) {
+      const nl = touched[t];
+      const cnt = nbArr[nl];
+      nbArr[nl] = 0;
+      bSum += cnt;
+      if (cnt > aCnt) { bLbl = aLbl; bCnt = aCnt; aLbl = nl; aCnt = cnt; }
+      else if (cnt > bCnt) { bLbl = nl; bCnt = cnt; }
+      const dl = palLab[own][0] - palLab[nl][0];
+      const da = palLab[own][1] - palLab[nl][1];
+      const db = palLab[own][2] - palLab[nl][2];
+      const d2 = dl * dl + da * da + db * db;
+      if (d2 < closeD2 && cnt >= 4) { closeD2 = d2; closeLbl = nl; closeCnt = cnt; }
+    }
+
+    if (sz === 0 || sz > maxThinArea || aLbl < 0 || bSum < 4) continue;
+    if (core >= maxCoreKeep) continue;
+
+    // Tier 1: 夹在两主色 (A, B) 之间的线性抗锯齿过渡带
+    if (intr / sz <= maxThinIntrRatio && core / sz <= maxThinCoreRatio &&
+        bLbl >= 0 && aCnt / bSum >= 0.14 && bCnt / bSum >= 0.14) {
+      const ca = palRgb[aLbl], cb = palRgb[bLbl], co = palRgb[own];
+      const tolOwn = core === 0 ? (26 * 26) : (22 * 22);
+      const tOwn = isLocalPairBlend(co[0], co[1], co[2], ca, cb, tolOwn);
+      if (tOwn >= 0) {
+        const tolPx = core === 0 ? (32 * 32) : (28 * 28);
+        let fitCnt = 0;
+        for (let k = 0; k < sz; k++) {
+          const qi = pxls[k] * 4;
+          if (isLocalPairBlend(upRgba[qi], upRgba[qi + 1], upRgba[qi + 2], ca, cb, tolPx) >= 0) fitCnt++;
+        }
+        if (fitCnt >= sz * 0.70) {
+          for (let k = 0; k < sz; k++) {
+            const p = pxls[k], qi = p * 4;
+            const t = isLocalPairBlend(upRgba[qi], upRgba[qi + 1], upRgba[qi + 2], ca, cb, tolPx);
+            labels[p] = (t >= 0 ? t : tOwn) < 0.5 ? aLbl : bLbl;
+            reassigned++;
+          }
+          continue;
+        }
+      }
+    }
+
+    // Tier 2: 极薄 1~2px JPEG 过冲/振铃细丝（如字缘贴附的细暗边；仅吸收进与自身 ΔE < 22 且接触 ≥25% 的同色系主色，绝不吸进白底或误伤高对比细环）
+    if (closeLbl >= 0 && closeCnt / bSum >= 0.25 && sz <= maxRingingArea && perim > 10 * up) {
+      const halfThick = (2 * sz) / perim;
+      const iso = (perim * perim) / (4 * Math.PI * sz);
+      if (halfThick < 1.85 * up * resScale && iso > 9.0 && intr / sz <= 0.68 && core / sz <= 0.26) {
+        for (let k = 0; k < sz; k++) {
+          labels[pxls[k]] = closeLbl;
+          reassigned++;
+        }
+      }
+    }
+  }
+  return reassigned;
+}
+
+/**
+ * v10.4 面积归一化 Flexible 逐区域内部代表色重估 + 严格 Lab 颜色聚类（Color Clustering）：
+ * - 面积门槛随图像分辨率等比缩放，彻底杜绝大图（1280²+）碎色爆炸；
+ * - 强制二维实心厚度门槛（intrRatio/coreRatio）与近白晕边防护，只为真正的实体色块（触控板/狗鼻/嘴套/腮红）分配精准色；
+ * - 按内部像素权重降序聚类并受控封顶新增色数，兼顾精准保色与清爽精简色板。
  */
 function refineComponentColors(seg, upRgba, quality = 'medium', opts = {}) {
   const { width: w, height: h, labels, palette } = seg;
@@ -1154,14 +1331,18 @@ function refineComponentColors(seg, upRgba, quality = 'medium', opts = {}) {
   const n = w * h;
   if (!upRgba || upRgba.length !== n * 4) return 0;
 
+  const origW = w / up, origH = h / up;
+  const areaScale = Math.max(1, (origW * origH) / (640 * 640));
   const comp = new Int32Array(n).fill(-1);
   const stack = new Int32Array(n);
-  const minPx = Math.max(24, Math.round(28 * up * up));
-  const minIntr = Math.max(12, Math.round(14 * up * up));
-  const splitDE = quality === 'high' ? 3.5 : quality === 'low' ? 6.5 : 4.5;
-  const clusterDE = opts.clusterDE ?? (quality === 'high' ? 3.2 : quality === 'low' ? 6.2 : 4.5);
-  const clusterDE2 = clusterDE * clusterDE;
+  const minPx = Math.max(28, Math.round(36 * areaScale * up * up));
+  const minIntr = Math.max(14, Math.round(18 * areaScale * up * up));
+  const minCore = Math.max(6, Math.round(8 * areaScale * up * up));
+  const splitDE = quality === 'high' ? 4.8 : quality === 'low' ? 8.5 : 6.5;
+  const clusterDE = opts.clusterDE ?? (quality === 'high' ? 4.5 : quality === 'low' ? 8.5 : 7.0);
+  const maxAdded = opts.maxAdded ?? (quality === 'high' ? 7 : quality === 'low' ? 3 : 4);
   const splitDE2 = splitDE * splitDE;
+  const clusterDE2 = clusterDE * clusterDE;
 
   const baseLabs = palette.map(e => rgbToLab(e.rgb[0], e.rgb[1], e.rgb[2]));
   const updates = [];
@@ -1185,12 +1366,14 @@ function refineComponentColors(seg, upRgba, quality = 'medium', opts = {}) {
       if (y > 0 && comp[i - w] === -1 && labels[i - w] === lbl) { comp[i - w] = 1; stack[sp++] = i - w; }
       if (y + 1 < h && comp[i + w] === -1 && labels[i + w] === lbl) { comp[i + w] = 1; stack[sp++] = i + w; }
     }
-    if (pxlBuf.length < minPx) continue;
+    const sz = pxlBuf.length;
+    if (sz < minPx) continue;
 
-    // 抽样严格内部点（4 邻域同标签且距离 1..up 像素均同标签）
-    const stride = pxlBuf.length > 6000 ? Math.floor(pxlBuf.length / 2000) : 1;
+    const stride = sz > 6000 ? Math.floor(sz / 2000) : 1;
     const rs = [], gs = [], bs = [];
-    for (let k = 0; k < pxlBuf.length; k += stride) {
+    let sampled = 0, coreCnt = 0;
+    for (let k = 0; k < sz; k += stride) {
+      sampled++;
       const i = pxlBuf[k];
       const x = i % w, y = (i - x) / w;
       if (x < up || y < up || x + up >= w || y + up >= h) continue;
@@ -1199,29 +1382,47 @@ function refineComponentColors(seg, upRgba, quality = 'medium', opts = {}) {
       const qi = i * 4;
       if (upRgba[qi + 3] < 200) continue;
       rs.push(upRgba[qi]); gs.push(upRgba[qi + 1]); bs.push(upRgba[qi + 2]);
+      if (labels[i - up * w - up] === lbl && labels[i - up * w + up] === lbl &&
+          labels[i + up * w - up] === lbl && labels[i + up * w + up] === lbl) {
+        coreCnt++;
+      }
     }
-    if (rs.length < minIntr) continue;
+    const estIntr = rs.length * stride;
+    const estCore = coreCnt * stride;
+    if (estIntr < minIntr || estCore < minCore) continue;
+    if (rs.length / Math.max(1, sampled) < 0.18) continue;
+
     const mr = medOf(rs), mg = medOf(gs), mb = medOf(bs);
-    // 跳过内部色差跨度过大的渐变区域（交由 detectAndFitGradients 拟合原生渐变）
     const q1 = rs.length >> 2, q3 = (rs.length * 3) >> 2;
     const iqr = Math.max(rs[q3] - rs[q1], gs[q3] - gs[q1], bs[q3] - bs[q1]);
     if (iqr > 22) continue;
 
     const mLab = rgbToLab(mr, mg, mb);
+    // 禁止为近白/浅米色 JPEG 晕边（L > 92, chroma < 9）另起新色
+    if (mLab[0] > 92 && Math.hypot(mLab[1], mLab[2]) < 9) {
+      let hasNearWhite = false;
+      for (let j = 0; j < baseLabs.length; j++) {
+        if (palette[j].transparent) continue;
+        if (baseLabs[j][0] > 92) {
+          const dl = mLab[0] - baseLabs[j][0], da = mLab[1] - baseLabs[j][1], db = mLab[2] - baseLabs[j][2];
+          if (dl * dl + da * da + db * db < 14 * 14) { hasNearWhite = true; break; }
+        }
+      }
+      if (hasNearWhite) continue;
+    }
+
     const bLab = baseLabs[lbl];
     const dl = mLab[0] - bLab[0], da = mLab[1] - bLab[1], db = mLab[2] - bLab[2];
     if (dl * dl + da * da + db * db < splitDE2) continue;
-    updates.push({ pixels: pxlBuf.slice(), rgb: [mr, mg, mb], lab: mLab, weight: rs.length });
+    updates.push({ pixels: pxlBuf.slice(), rgb: [mr, mg, mb], lab: mLab, weight: estIntr });
   }
 
   if (!updates.length) return 0;
 
-  // Color Clustering：与已有非透明色板或新增簇做 Lab 聚类，杜绝 VM 式近重复碎片
   const palLabs = palette.map((e, i) => ({ idx: i, lab: baseLabs[i], trans: !!e.transparent }));
-  const clusters = []; // { idx, rgb, lab, w }
+  const clusters = [];
   let added = 0;
 
-  // 先按权重从大到小稳定聚类
   updates.sort((a, b) => b.weight - a.weight);
   for (const u of updates) {
     let pickIdx = -1, bestD2 = clusterDE2;
@@ -1252,7 +1453,7 @@ function refineComponentColors(seg, upRgba, quality = 'medium', opts = {}) {
       bestC.w = tw;
       palette[bestC.idx].rgb = bestC.rgb;
       for (let i = 0; i < u.pixels.length; i++) labels[u.pixels[i]] = bestC.idx;
-    } else {
+    } else if (added < maxAdded) {
       const newIdx = palette.length;
       palette.push({ rgb: [...u.rgb], transparent: false, sourceAlpha: false, alpha: 255 });
       clusters.push({ idx: newIdx, rgb: [...u.rgb], lab: u.lab, w: u.weight });
@@ -1261,124 +1462,6 @@ function refineComponentColors(seg, upRgba, quality = 'medium', opts = {}) {
     }
   }
   return added;
-}
-
-/**
- * v10.3 局部夹层抗锯齿伪色带消除（Local Sandwiched AA Fringe Suppression）：
- * 当全局调色板包含多种中间色（如插画里的狗鼻/嘴套/腮红）时，文字或轮廓边缘的 1~2px 抗锯齿过渡像素
- * 常会“巧合”落入某无关中间色（如 #ad7463/#8a594c/#5a433d）的 Voronoi 区间，导致平滑文字长出毛边并
- * 炸裂出大量 T 型交汇点（典型案例如 bc.jpg 的 BonCho 字体边缘）。
- * 此处检查每个细薄无厚度的连通域：若其边界主要由两个主色 (A, B) 夹成，且自身颜色落在 A↔B 连线附近，
- * 则按每个像素在 A↔B 上的线性投影 t 将其逐像素归回 A 或 B，彻底消除边缘杂色结痂同时保全实心中间色块。
- */
-function suppressSandwichedEdges(seg, upRgba) {
-  const { width: w, height: h, labels, palette } = seg;
-  const up = Math.max(1, seg.scale || 1);
-  const n = w * h;
-  if (!upRgba || upRgba.length !== n * 4 || palette.length < 3) return 0;
-
-  const comp = new Int32Array(n).fill(-1);
-  const stack = new Int32Array(n);
-  const pxls = [];
-  const maxThinArea = Math.round(900 * up * up);
-  // 极细 1px 边条的最大内点率上限（实心狗鼻/眼珠/触控板内点率 >= 0.28..0.59，远高于此）
-  const maxThinIntrRatio = up >= 2 ? 0.42 : 0.22;
-  const maxThinCoreRatio = up >= 2 ? 0.16 : 0.06;
-  const palRgb = palette.map(e => e.rgb);
-  let reassigned = 0;
-
-  const isLocalPairBlend = (r, g, b, ca, cb, tol2) => {
-    const d2 = blendDist2Rgb(r, g, b, ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], -0.05, 1.05);
-    if (d2 < 0 || d2 > tol2) return -1;
-    const abr = cb[0] - ca[0], abg = cb[1] - ca[1], abb = cb[2] - ca[2];
-    const len2 = abr * abr + abg * abg + abb * abb;
-    if (len2 < 25 * 25) return -1;
-    return ((r - ca[0]) * abr + (g - ca[1]) * abg + (b - ca[2]) * abb) / len2;
-  };
-
-  for (let s = 0; s < n; s++) {
-    if (comp[s] !== -1) continue;
-    const own = labels[s];
-    if (!palette[own] || palette[own].transparent) { comp[s] = -2; continue; }
-    let sp = 0;
-    comp[s] = 1;
-    stack[sp++] = s;
-    pxls.length = 0;
-    let intr = 0, core = 0;
-    const nbCounts = new Map();
-
-    while (sp > 0) {
-      const i = stack[--sp];
-      pxls.push(i);
-      const x = i % w, y = (i - x) / w;
-      let same4 = 0;
-      const checkNb = (ni) => {
-        const nl = labels[ni];
-        if (nl === own) {
-          same4++;
-          if (comp[ni] === -1) { comp[ni] = 1; stack[sp++] = ni; }
-        } else if (palette[nl] && !palette[nl].transparent) {
-          nbCounts.set(nl, (nbCounts.get(nl) || 0) + 1);
-        }
-      };
-      if (x > 0) checkNb(i - 1);
-      if (x + 1 < w) checkNb(i + 1);
-      if (y > 0) checkNb(i - w);
-      if (y + 1 < h) checkNb(i + w);
-      if (same4 === 4) {
-        intr++;
-        // up=2 时检查 ±up 的宽核，避免把 1px 宽的原图边缘误判成实心二维块
-        const step = up;
-        if (x >= step && x + step < w && y >= step && y + step < h &&
-            labels[i - step] === own && labels[i + step] === own &&
-            labels[i - step * w] === own && labels[i + step * w] === own &&
-            labels[i - step * w - step] === own && labels[i - step * w + step] === own &&
-            labels[i + step * w - step] === own && labels[i + step * w + step] === own) {
-          core++;
-        }
-      }
-    }
-
-    const sz = pxls.length;
-    if (sz === 0 || sz > maxThinArea || nbCounts.size < 2) continue;
-    if (intr / sz > maxThinIntrRatio || core / sz > maxThinCoreRatio) continue;
-    // 若核心像素数已较多（例如真实小色块/鼻头），绝不误删
-    if (core >= Math.max(10, Math.round(14 * up * up))) continue;
-
-    // 取接触周长最多的前 2 个不透明邻色 (A, B)
-    let aLbl = -1, aCnt = 0, bLbl = -1, bCnt = 0, bSum = 0;
-    for (const [nl, cnt] of nbCounts.entries()) {
-      bSum += cnt;
-      if (cnt > aCnt) { bLbl = aLbl; bCnt = aCnt; aLbl = nl; aCnt = cnt; }
-      else if (cnt > bCnt) { bLbl = nl; bCnt = cnt; }
-    }
-    if (aLbl < 0 || bLbl < 0 || bSum < 4) continue;
-    if (aCnt / bSum < 0.16 || bCnt / bSum < 0.16) continue;
-
-    const ca = palRgb[aLbl], cb = palRgb[bLbl];
-    const co = palRgb[own];
-    // 先验证本色确实接近 A↔B 线段（严格防止黑描边/深色细线被误夹）
-    const tolOwn = 22 * 22;
-    const tOwn = isLocalPairBlend(co[0], co[1], co[2], ca, cb, tolOwn);
-    if (tOwn < 0) continue;
-
-    // 确认该连通域大部分像素在原图中确实处于 A↔B 混合带内
-    const tolPx = 28 * 28;
-    let fitCnt = 0;
-    for (let k = 0; k < sz; k++) {
-      const qi = pxls[k] * 4;
-      if (isLocalPairBlend(upRgba[qi], upRgba[qi + 1], upRgba[qi + 2], ca, cb, tolPx) >= 0) fitCnt++;
-    }
-    if (fitCnt < sz * 0.72) continue;
-
-    for (let k = 0; k < sz; k++) {
-      const p = pxls[k], qi = p * 4;
-      const t = isLocalPairBlend(upRgba[qi], upRgba[qi + 1], upRgba[qi + 2], ca, cb, tolPx);
-      labels[p] = (t >= 0 ? t : tOwn) < 0.5 ? aLbl : bLbl;
-      reassigned++;
-    }
-  }
-  return reassigned;
 }
 
 function borderDominantLabel(seg) {
@@ -2782,7 +2865,7 @@ function taubinSmooth(pts, fixed, cyclic, passes) {
   const n = pts.length;
   if (n < 3 || passes <= 0) return;
   const m = cyclic ? n - 1 : n;
-  // v10.3 小孔洞/短环防塌缩上限：极小闭环（如指南针中心 10px 圆孔）最多 2~3 轮，防止被多轮平滑挤扁成豆状
+  // 小孔洞/短环防塌缩上限：防止极小闭环被多轮平滑挤扁
   const effPasses = cyclic
     ? Math.min(passes, Math.max(2, Math.floor(m / 6)))
     : Math.min(passes, Math.max(2, Math.floor(m / 4)));
@@ -2826,20 +2909,32 @@ function vmL1Smooth(pts, targets, fixed, cyclic, opts) {
   if (m < 4 || iters <= 0) return;
 
   const scale = opts.scale || 1;
-  const wAngle = opts.wAngle ?? 0.35;
+  const wAngle = opts.wAngle ?? 0.38;
   const wPrior = opts.wPrior ?? 0.14;
   const wData = opts.wData ?? 1.4;
   const deadZone = (opts.deadZone ?? 0.42) * scale;
   const maxDrift = (opts.maxDrift ?? 0.85) * scale;
   const stepMax = 0.14 * scale;
-  const eps = 0.002;
+  const eps = 0.001; // 对齐 VM 逆向常数 0x6FBDD8 = 0.001
 
-  // 预计算固定初始边长（参考 03_VM算法参考.md §3：固定边长保证解析梯度一致）
+  // 预计算固定初始边长（弧长归一化先验解析梯度一致）
   const edgeN = new Float64Array(m);
   for (let i = 0; i < m; i++) {
     const ni = cyclic ? (i + 1) % m : Math.min(m - 1, i + 1);
     const l = Math.hypot(pts[ni].x - pts[i].x, pts[ni].y - pts[i].y);
     edgeN[i] = l > 0.35 ? l : 0.35;
+  }
+
+  // 小闭环气压防塌缩（仅对极小闭合环生效，如眼白高光、指南针中心圆孔；对应 VM air_pressure）
+  const useAir = cyclic && opts.airWeight > 0 && m < Math.round(14 * scale);
+  let targetAbsArea = 0;
+  if (useAir) {
+    let a = 0;
+    for (let i = 0; i < m; i++) {
+      const ni = (i + 1) % m;
+      a += targets[i].x * targets[ni].y - targets[i].y * targets[ni].x;
+    }
+    targetAbsArea = Math.abs(a) * 0.5;
   }
 
   const gx = new Float64Array(m);
@@ -2884,7 +2979,7 @@ function vmL1Smooth(pts, targets, fixed, cyclic, opts) {
       const iStart = cyclic ? 0 : 1;
       const iEnd = cyclic ? m : m - 1;
       for (let i = iStart; i < iEnd; i++) {
-        if (fixed[i]) continue; // 锐角处不施加转角惩罚
+        if (fixed[i]) continue;
         const prev = cyclic ? (i + m - 1) % m : i - 1;
         const next = cyclic ? (i + 1) % m : i + 1;
         const ux = pts[i].x - pts[prev].x, uy = pts[i].y - pts[prev].y;
@@ -2907,7 +3002,29 @@ function vmL1Smooth(pts, targets, fixed, cyclic, opts) {
       }
     }
 
-    // 3. 死区鲁棒数据项 + 有界梯度步
+    // 3. 小闭环温和气压防塌缩（仅当当前面积小于目标面积时向外轻推，绝不反转或过冲）
+    if (useAir && targetAbsArea > 1) {
+      let curA = 0;
+      for (let i = 0; i < m; i++) {
+        const ni = (i + 1) % m;
+        curA += pts[i].x * pts[ni].y - pts[i].y * pts[ni].x;
+      }
+      curA *= 0.5;
+      const deficit = (targetAbsArea - Math.abs(curA)) / targetAbsArea;
+      if (deficit > 0.02) {
+        const sign = curA >= 0 ? 1 : -1;
+        const kAir = -sign * opts.airWeight * Math.min(0.25, deficit) / Math.max(1, scale);
+        for (let i = 0; i < m; i++) {
+          if (fixed[i]) continue;
+          const prev = (i + m - 1) % m;
+          const next = (i + 1) % m;
+          gx[i] += kAir * 0.5 * (pts[next].y - pts[prev].y);
+          gy[i] += kAir * 0.5 * (pts[prev].x - pts[next].x);
+        }
+      }
+    }
+
+    // 4. 鲁棒死区数据项 + 严格有界稳定步进
     const lr = 0.08 * scale;
     for (let i = 0; i < m; i++) {
       if (fixed[i]) continue;
@@ -2928,7 +3045,6 @@ function vmL1Smooth(pts, targets, fixed, cyclic, opts) {
       }
       let nx = pts[i].x + sx;
       let ny = pts[i].y + sy;
-      // 严控与亚像素目标的最大偏离，杜绝细部失真或拓扑自交
       const tdx = nx - targets[i].x, tdy = ny - targets[i].y;
       const td = Math.hypot(tdx, tdy);
       if (td > maxDrift) {
@@ -3597,14 +3713,14 @@ function mergeCollinearLines(segs, fromIdx, startPt, eps) {
   }
 }
 
-function straightenCubics(segs, fromIdx, startPt, eps) {
+function straightenCubics(segs, fromIdx, startPt, eps, minLen = 0) {
   let prev = startPt;
   for (let i = fromIdx; i < segs.length; i++) {
     const s = segs[i];
     if (s.type === 'C') {
       const chx = s.end.x - prev.x, chy = s.end.y - prev.y;
       const len = Math.hypot(chx, chy);
-      if (len > 1e-9) {
+      if (len > 1e-9 && len >= minLen) {
         const inv = 1 / len, inv2 = inv * inv;
         const okPt = (p) => {
           const vx = p.x - prev.x, vy = p.y - prev.y;
@@ -3755,7 +3871,7 @@ function relaxJunctions(graph, prepared, segW, segH, scale) {
 
     const dx = cand.x - orig.x, dy = cand.y - orig.y;
     const dist = Math.hypot(dx, dy);
-    // v10.3 短链交汇点阻尼：防止极密星芒（如指南针八芒星）的交汇点被拉扯偏歪
+    // 短链交汇点阻尼：防止极密星芒的交汇点被拉扯偏歪
     let minLen = Infinity;
     for (const a of arms) if (a.len < minLen) minLen = a.len;
     const damp = Math.min(1, Math.max(0.32, minLen / Math.max(1, 8 * Math.max(1, scale))));
@@ -3806,22 +3922,24 @@ function finalizeChainCurve(prep, p, scale) {
 
   taubinSmooth(pts, fixed, closedSmooth, p.smoothPasses);
   if (p.l1Iters > 0) {
-    // v10.3 VM 风格三阶段轮廓精修（参考 code 3-5: 粗平滑 → 选择性角点穿孔 → 细收敛贴边）
-    const it0 = Math.max(3, Math.round(p.l1Iters * 0.45));
-    const it2 = Math.max(3, p.l1Iters - it0);
+    // v10.4 对齐 VM 真三阶段变分平滑节奏（粗去锯齿 → Phase 1 选择性角点穿刺 → 温和收敛，保持同一鲁棒死区不回拉毛刺）
+    const it0 = Math.max(5, Math.round(p.l1Iters * 0.45));
+    const it1 = Math.max(4, Math.round(p.l1Iters * 0.35));
+    const it2 = Math.max(3, p.l1Iters - it0 - it1);
     vmL1Smooth(pts, targets, fixed, closedSmooth, {
       iters: it0,
       scale,
-      wAngle: p.l1AngleWeight * 1.15,
-      wPrior: p.l1PriorWeight * 1.55,
-      wData: 1.05,
-      deadZone: p.l1DeadZone * 1.12,
-      maxDrift: 0.90
+      wAngle: p.l1AngleWeight * 1.25,
+      wPrior: p.l1PriorWeight * 1.35,
+      wData: 1.35,
+      deadZone: p.l1DeadZone,
+      maxDrift: 0.88,
+      airWeight: 1.2
     });
-    // Phase 1: 选择性角点穿孔（仅在两翼平直且转角够锐时固定为拐点，避免平滑过度圆化笔锋）
+    // Phase 1: 粗平滑后再做选择性角点穿刺（仅锁定两翼平直且转角 < 104° 的真实尖角）
     const pSpan = Math.max(2, Math.round(p.cornerSpan * 0.75));
-    const flatThr = 0.36 * Math.max(1, scale);
-    const cosPunc = Math.cos(108 * Math.PI / 180);
+    const flatThr = 0.34 * Math.max(1, scale);
+    const cosPunc = Math.cos(104 * Math.PI / 180);
     const lenP = closedSmooth ? m - 1 : m;
     for (let i = closedSmooth ? 0 : pSpan; i < (closedSmooth ? lenP : m - pSpan); i++) {
       if (fixed[i]) continue;
@@ -3840,15 +3958,26 @@ function finalizeChainCurve(prep, p, scale) {
       const dR = Math.abs(vx2 * (pts[iRm].y - pts[i].y) - vy2 * (pts[iRm].x - pts[i].x)) / l2;
       if (dL <= flatThr && dR <= flatThr) fixed[i] = 1;
     }
-    // Phase 2: 细收敛贴合亚像素 50% 边界（四图实测最优：对齐 VM stat_thresh_final 精细贴边）
+    vmL1Smooth(pts, targets, fixed, closedSmooth, {
+      iters: it1,
+      scale,
+      wAngle: p.l1AngleWeight * 0.72,
+      wPrior: p.l1PriorWeight * 0.78,
+      wData: 1.45,
+      deadZone: p.l1DeadZone,
+      maxDrift: 0.85,
+      airWeight: 1.2
+    });
+    // Phase 2: 温和收敛定型（保持同一死区，绝不像 v10.3 那样收缩死区拉回像素毛刺）
     vmL1Smooth(pts, targets, fixed, closedSmooth, {
       iters: it2,
       scale,
-      wAngle: p.l1AngleWeight * 0.65,
-      wPrior: p.l1PriorWeight * 0.45,
-      wData: 2.35,
-      deadZone: p.l1DeadZone * 0.52,
-      maxDrift: 0.72
+      wAngle: p.l1AngleWeight * 0.55,
+      wPrior: p.l1PriorWeight * 0.62,
+      wData: 1.50,
+      deadZone: p.l1DeadZone,
+      maxDrift: 0.82,
+      airWeight: 1.0
     });
   }
   if (closedSmooth) pts[m - 1] = { x: pts[0].x, y: pts[0].y };
@@ -3867,7 +3996,9 @@ function finalizeChainCurve(prep, p, scale) {
   }
 
   const tol2 = p.fitTolerance * p.fitTolerance;
-  const straightTol = Math.max(p.fitTolerance * 0.55, p.snapEdges ? (0.12 * p.cornerSpan / 4) : 0);
+  const straightTol = Math.max(p.fitTolerance * 0.72, p.snapEdges ? (0.15 * p.cornerSpan / 4) : 0);
+  const minLineLen = 3.5 * Math.max(1, scale);
+  const minStraightPts = Math.max(4, Math.round(3 * Math.max(1, scale)));
 
   let runs = [];
   if (p.cleanLines && p.curves === 'curves') {
@@ -3875,7 +4006,7 @@ function finalizeChainCurve(prep, p, scale) {
     for (const c of corners) sharp[c] = 1;
     if (closed && !closedSmooth) sharp[m - 1] = 1;
     const up = p.cornerSpan / 4;
-    const ltol = Math.max(0.2 * up, 0.55 * p.fitTolerance);
+    const ltol = Math.max(0.2 * up, 0.6 * p.fitTolerance);
     runs = placeLines(pts, breaks, sharp, closed, closedSmooth, {
       tol: ltol, sag: 0.4 * ltol, minLen: 6 * up, gap: 1.5 * up, reach: straightTol
     });
@@ -3889,7 +4020,8 @@ function finalizeChainCurve(prep, p, scale) {
     const a = breaks[bi], b = breaks[bi + 1];
     const d = pts.slice(a, b + 1);
     const rf = findRunFrom(a);
-    if (d.length <= 2 || (rf && rf[1] === b) || (d.length >= 6 && isStraight(d, straightTol))) {
+    const spanLen = ptDist(d[0], d[d.length - 1]);
+    if (d.length <= 2 || (rf && rf[1] === b) || (d.length >= minStraightPts && spanLen >= minLineLen && isStraight(d, straightTol))) {
       segs.push({ type: 'L', end: d[d.length - 1] });
       continue;
     }
@@ -3913,8 +4045,8 @@ function finalizeChainCurve(prep, p, scale) {
 
     const fromIdx = segs.length;
     fitCubic(d, 0, d.length - 1, t1, t2, tol2, segs, 0);
-    mergeAdjacentCubics(d, segs, fromIdx, tol2 * 1.15);
-    straightenCubics(segs, fromIdx, d[0], p.fitTolerance * 0.08);
+    mergeAdjacentCubics(d, segs, fromIdx, tol2);
+    straightenCubics(segs, fromIdx, d[0], p.fitTolerance * 0.10, minLineLen);
     mergeCollinearLines(segs, fromIdx, d[0], p.fitTolerance * 0.12);
   }
 
@@ -4144,6 +4276,15 @@ function pointInPoly(poly, p) {
   return inside;
 }
 
+function polyMetrics(poly) {
+  let a = 0, perim = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    a += poly[j].x * poly[i].y - poly[i].x * poly[j].y;
+    perim += Math.hypot(poly[i].x - poly[j].x, poly[i].y - poly[j].y);
+  }
+  return { area: Math.abs(a) * 0.5, perim };
+}
+
 function assembleVectorImage(seg, graph, curves, outW, outH) {
   const areas = new Uint32Array(seg.palette.length);
   for (let i = 0; i < seg.labels.length; i++) areas[seg.labels[i]]++;
@@ -4170,6 +4311,10 @@ function assembleVectorImage(seg, graph, curves, outW, outH) {
     for (const lp of loops) {
       const gArea = loopGridArea(graph, lp);
       const path = scalePath(buildPath(curves, lp), invScale);
+      // 剔除坍缩成零面积/亚像素薄缝的退化环（面积 < 0.45 px² 或平均厚度 < 0.14 px），杜绝零面积残渣路径
+      const pm = polyMetrics(flattenPath(path, 0.5));
+      const avgThick = pm.perim > 1e-6 ? (2 * pm.area / pm.perim) : 0;
+      if (pm.area < 0.45 || avgThick < 0.14) continue;
       if (gArea < 0) {
         outers.push(path);
       } else {
@@ -4181,6 +4326,7 @@ function assembleVectorImage(seg, graph, curves, outW, outH) {
         });
       }
     }
+    if (!outers.length) continue;
     shapes.push({
       rgb: entry.rgb,
       alpha: entry.alpha,
@@ -4229,106 +4375,167 @@ function vectorImageToSvg(img, opts = {}) {
   const precision = opts.precision ?? 2;
   const strokeWidth = Number(opts.strokeWidth || 0);
 
-  const items = [];
-  if (layout === 'cutout' && groupByColor) {
-    for (const s of img.shapes) {
-      items.push({ rgb: s.rgb, alpha: s.alpha, gradient: s.gradient, paths: s.outers.concat(s.holes) });
+  // 统一执行外轮廓-孔洞精确归属配对：
+  // cutout+groupByColor 下按颜色包入 <g id="#rrggbbff">，但每个连通图形（外轮廓 + 自身孔洞）保持独立 <path>，
+  // 在 Illustrator / Figma / Inkscape 中既可按色组管理，又可单独点选拖拽每个字母、耳朵或图形而不连带整层！
+  const pathBbox = (path) => {
+    let minX = path.start.x, maxX = path.start.x, minY = path.start.y, maxY = path.start.y;
+    const grow = (pt) => {
+      if (pt.x < minX) minX = pt.x; if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y; if (pt.y > maxY) maxY = pt.y;
+    };
+    for (const seg of path.segs) {
+      if (seg.type === 'C') { grow(seg.c1); grow(seg.c2); }
+      grow(seg.end);
     }
-  } else {
-    // 预计算全部外轮廓的展平多边形与包围盒面积，便于叠层模式精确判定孔洞安全省略条件
-    const shapeMeta = img.shapes.map(s => ({
+    return { minX, maxX, minY, maxY, area: (maxX - minX) * (maxY - minY) };
+  };
+
+  const shapeMeta = img.shapes.map(s => {
+    const boxes = s.outers.map(o => pathBbox(o));
+    return {
       s,
       flats: s.outers.map(o => flattenPath(o, 0.5)),
-      bboxes: s.outers.map(o => pathBboxArea(o))
-    }));
-    const metaByLabel = new Map();
-    for (const m of shapeMeta) metaByLabel.set(m.s.label, m);
+      boxes,
+      bboxes: boxes.map(b => b.area)
+    };
+  });
+  const metaByLabel = new Map();
+  for (const m of shapeMeta) metaByLabel.set(m.s.label, m);
 
-    const loose = [];
-    for (const m of shapeMeta) {
-      const { s, flats, bboxes } = m;
-      const holesOf = s.outers.map(() => []);
-      for (let hi = 0; hi < s.holes.length; hi++) {
-        const h = s.holes[hi];
-        const hInfo = s.holeInfo[hi];
-        const probe = flattenPath(h, 0.5);
-        if (!probe.length) continue;
-        const p = probe.length > 1
-          ? { x: (probe[0].x + probe[1].x) * 0.5, y: (probe[0].y + probe[1].y) * 0.5 }
-          : probe[0];
-        let owner = -1, bestArea = Infinity;
+  const gradDefs = [];
+  const pathLines = [];
+
+  const buildGradDef = (g) => {
+    const gid = `vg${gradDefs.length}`;
+    const stopsXml = g.stops
+      .map(st => `<stop offset="${Math.round(st.offset * 100)}%" stop-color="${rgbToHex(st.rgb)}"/>`)
+      .join('');
+    if (g.type === 'radial') {
+      gradDefs.push(
+        `<radialGradient id="${gid}" gradientUnits="userSpaceOnUse" cx="${formatNum(g.cx, 2)}" cy="${formatNum(g.cy, 2)}" r="${formatNum(g.r, 2)}">${stopsXml}</radialGradient>`
+      );
+    } else {
+      gradDefs.push(
+        `<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${formatNum(g.x1, 2)}" y1="${formatNum(g.y1, 2)}" x2="${formatNum(g.x2, 2)}" y2="${formatNum(g.y2, 2)}">${stopsXml}</linearGradient>`
+      );
+    }
+    return gid;
+  };
+
+  const matchHoles = (m, omitSafeStacked) => {
+    const { s, flats, boxes, bboxes } = m;
+    const holesOf = s.outers.map(() => []);
+    for (let hi = 0; hi < s.holes.length; hi++) {
+      const h = s.holes[hi];
+      const hInfo = s.holeInfo[hi];
+      const probe = flattenPath(h, 0.5);
+      if (!probe.length) continue;
+      // 优先使用孔洞扫描线真实内部点 hInfo.sample（严格在孔内，绝不落于边界引发 pointInPoly 假阴性）
+      const candPts = [];
+      if (hInfo && hInfo.sample) candPts.push(hInfo.sample);
+      if (probe.length > 1) candPts.push({ x: (probe[0].x + probe[1].x) * 0.5, y: (probe[0].y + probe[1].y) * 0.5 });
+      candPts.push(probe[0]);
+      let owner = -1, bestArea = Infinity;
+      for (const p of candPts) {
         for (let oi = 0; oi < s.outers.length; oi++) {
+          const b = boxes[oi];
+          if (p.x < b.minX - 1 || p.x > b.maxX + 1 || p.y < b.minY - 1 || p.y > b.maxY + 1) continue;
           if (bboxes[oi] < bestArea && pointInPoly(flats[oi], p)) {
             bestArea = bboxes[oi];
             owner = oi;
           }
         }
-        if (owner < 0) continue;
-
-        if (layout === 'stacked') {
-          // 叠层安全准则：只有当孔洞不含透明区，且孔内真实色块将在本外轮廓**之后**绘制
-          // （即孔内所属外轮廓的 bbox 严格小于本外轮廓 bbox）时，才可安全填实该孔；
-          // 否则（例如浮在大底色/人脸上的眼眶环、字母 O 内部）必须保留孔洞，绝不误盖！
-          let safeToOmit = false;
-          if (!hInfo.isTrans && hInfo.sample) {
-            const innerMeta = metaByLabel.get(hInfo.sample.label);
-            if (innerMeta) {
-              let innerOwnerArea = Infinity;
-              for (let j = 0; j < innerMeta.s.outers.length; j++) {
-                if (innerMeta.bboxes[j] < innerOwnerArea && pointInPoly(innerMeta.flats[j], hInfo.sample)) {
-                  innerOwnerArea = innerMeta.bboxes[j];
-                }
-              }
-              if (innerOwnerArea < bboxes[owner]) safeToOmit = true;
-            }
-          }
-          if (safeToOmit) continue;
-        }
-        holesOf[owner].push(h);
+        if (owner >= 0) break;
       }
+      if (owner < 0) {
+        if (omitSafeStacked || !s.outers.length) continue;
+        // 兜底：仅在包围盒覆盖探测点 p 的外轮廓中取最小者（绝不误挂到远处无关小块）
+        const p = candPts[0];
+        let bestB = Infinity;
+        for (let oi = 0; oi < s.outers.length; oi++) {
+          const b = boxes[oi];
+          if (p.x >= b.minX - 2 && p.x <= b.maxX + 2 && p.y >= b.minY - 2 && p.y <= b.maxY + 2 && bboxes[oi] < bestB) {
+            bestB = bboxes[oi];
+            owner = oi;
+          }
+        }
+        if (owner < 0) continue;
+      }
+
+      if (omitSafeStacked) {
+        let safeToOmit = false;
+        if (!hInfo.isTrans && hInfo.sample) {
+          const innerMeta = metaByLabel.get(hInfo.sample.label);
+          if (innerMeta) {
+            let innerOwnerArea = Infinity;
+            for (let j = 0; j < innerMeta.s.outers.length; j++) {
+              if (innerMeta.bboxes[j] < innerOwnerArea && pointInPoly(innerMeta.flats[j], hInfo.sample)) {
+                innerOwnerArea = innerMeta.bboxes[j];
+              }
+            }
+            if (innerOwnerArea < bboxes[owner]) safeToOmit = true;
+          }
+        }
+        if (safeToOmit) continue;
+      }
+      holesOf[owner].push(h);
+    }
+    return holesOf;
+  };
+
+  if (layout === 'cutout' && groupByColor) {
+    for (const m of shapeMeta) {
+      const { s, bboxes } = m;
+      if (!s.outers.length) continue;
+      const holesOf = matchHoles(m, false);
+      const order = s.outers.map((_, oi) => oi).sort((a, b) => bboxes[b] - bboxes[a]);
+      const opAttr = s.alpha < 255 ? ` opacity="${formatNum(s.alpha / 255, 2)}"` : '';
+      if (s.gradient) {
+        const gid = buildGradDef(s.gradient);
+        const strokeAttr = strokeWidth > 0
+          ? ` stroke="url(#${gid})" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
+          : '';
+        for (const oi of order) {
+          pathLines.push(`<path fill="url(#${gid})" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD([s.outers[oi], ...holesOf[oi]], precision)}"/>`);
+        }
+      } else {
+        const hex = rgbToHex(s.rgb);
+        const aHex = Math.max(0, Math.min(255, Math.round(s.alpha))).toString(16).padStart(2, '0');
+        const strokeAttr = strokeWidth > 0
+          ? ` stroke="${hex}" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
+          : '';
+        // 保持直出 non-premultiplied RGB + opacity，逐独立图形发射 <path> 并归入 <g id="#rrggbbff">
+        const innerPaths = order.map(oi =>
+          `<path fill="${hex}" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD([s.outers[oi], ...holesOf[oi]], precision)}"/>`
+        );
+        pathLines.push(`<g id="${hex}${aHex}">\n${innerPaths.join('\n')}\n</g>`);
+      }
+    }
+  } else {
+    const loose = [];
+    for (const m of shapeMeta) {
+      const { s, bboxes } = m;
+      const holesOf = matchHoles(m, layout === 'stacked');
       for (let oi = 0; oi < s.outers.length; oi++) {
         loose.push({ area: bboxes[oi], rgb: s.rgb, alpha: s.alpha, gradient: s.gradient, paths: [s.outers[oi], ...holesOf[oi]] });
       }
     }
     if (layout === 'stacked') loose.sort((a, b) => b.area - a.area);
-    for (const l of loose) items.push(l);
-  }
-
-  const gradDefs = [];
-  const pathLines = [];
-  for (const it of items) {
-    const opAttr = it.alpha < 255 ? ` opacity="${formatNum(it.alpha / 255, 2)}"` : '';
-    if (it.gradient) {
-      const gid = `vg${gradDefs.length}`;
-      const g = it.gradient;
-      const stopsXml = g.stops
-        .map(st => `<stop offset="${Math.round(st.offset * 100)}%" stop-color="${rgbToHex(st.rgb)}"/>`)
-        .join('');
-      if (g.type === 'radial') {
-        gradDefs.push(
-          `<radialGradient id="${gid}" gradientUnits="userSpaceOnUse" cx="${formatNum(g.cx, 2)}" cy="${formatNum(g.cy, 2)}" r="${formatNum(g.r, 2)}">${stopsXml}</radialGradient>`
-        );
+    for (const it of loose) {
+      const opAttr = it.alpha < 255 ? ` opacity="${formatNum(it.alpha / 255, 2)}"` : '';
+      if (it.gradient) {
+        const gid = buildGradDef(it.gradient);
+        const strokeAttr = strokeWidth > 0
+          ? ` stroke="url(#${gid})" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
+          : '';
+        pathLines.push(`<path fill="url(#${gid})" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD(it.paths, precision)}"/>`);
       } else {
-        gradDefs.push(
-          `<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${formatNum(g.x1, 2)}" y1="${formatNum(g.y1, 2)}" x2="${formatNum(g.x2, 2)}" y2="${formatNum(g.y2, 2)}">${stopsXml}</linearGradient>`
-        );
-      }
-      const strokeAttr = strokeWidth > 0
-        ? ` stroke="url(#${gid})" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
-        : '';
-      pathLines.push(`<path fill="url(#${gid})" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD(it.paths, precision)}"/>`);
-    } else {
-      const hex = rgbToHex(it.rgb);
-      const strokeAttr = strokeWidth > 0
-        ? ` stroke="${hex}" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
-        : '';
-      const pXml = `<path fill="${hex}" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD(it.paths, precision)}"/>`;
-      // v10.3 按直出 #RRGGBBAA 颜色分组（绝不预乘 RGB！保留 path fill 兼容既有工具与正则）
-      if (layout === 'cutout' && groupByColor) {
-        const aHex = Math.max(0, Math.min(255, Math.round(it.alpha))).toString(16).padStart(2, '0');
-        pathLines.push(`<g id="${hex}${aHex}">${pXml}</g>`);
-      } else {
-        pathLines.push(pXml);
+        const hex = rgbToHex(it.rgb);
+        const strokeAttr = strokeWidth > 0
+          ? ` stroke="${hex}" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
+          : '';
+        pathLines.push(`<path fill="${hex}" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD(it.paths, precision)}"/>`);
       }
     }
   }
@@ -4358,10 +4565,9 @@ function deriveParams(w, h, upscale, opts) {
     else if (quality === 'low') { area = 60; tol = 1.4; smooth = 4; }
     else { area = 20; tol = 0.9; smooth = 3; }
   } else {
-    // v10.3 向 VM logo_aa min_num_pixels=0 原则靠拢：靠抗锯齿/夹层消融去噪，而非粗暴面积阈值吞细节
-    if (quality === 'high') { area = 2.5; tol = 0.36; smooth = 2.5; }
-    else if (quality === 'low') { area = 14; tol = 0.95; smooth = 4.5; }
-    else { area = 4.5; tol = 0.50; smooth = 3.2; }
+    if (quality === 'high') { area = 3.5; tol = 0.36; smooth = 2.5; }
+    else if (quality === 'low') { area = 24; tol = 0.95; smooth = 4.5; }
+    else { area = 9; tol = 0.53; smooth = 3.2; }
   }
 
   if (kind === 'art_flat') { area *= 0.5; tol *= 1.8; smooth += 1; }
@@ -4388,10 +4594,10 @@ function deriveParams(w, h, upscale, opts) {
     mrfBeta: kind === 'art_flat' ? 0 : (quality === 'high' ? 3.2 : quality === 'low' ? 7.5 : 5.2),
     mrfPasses: kind === 'art_flat' ? 0 : (quality === 'low' ? 2 : 1),
     smoothPasses: Math.max(0, Math.round(smooth * smoothScale * up * up * 0.85)),
-    l1Iters: kind === 'art_flat' ? 0 : Math.round((quality === 'high' ? 12 : quality === 'low' ? 22 : 16) * Math.min(1.5, smoothScale)),
+    l1Iters: kind === 'art_flat' ? 0 : Math.round((quality === 'high' ? 14 : quality === 'low' ? 24 : 18) * Math.min(1.5, smoothScale)),
     l1AngleWeight: quality === 'high' ? 0.28 : quality === 'low' ? 0.50 : 0.38,
     l1PriorWeight: quality === 'high' ? 0.10 : quality === 'low' ? 0.20 : 0.14,
-    l1DeadZone: quality === 'high' ? 0.32 : quality === 'low' ? 0.58 : 0.42,
+    l1DeadZone: quality === 'high' ? 0.34 : quality === 'low' ? 0.60 : 0.44,
     fitTolerance: finalTol * up,
     cornerAngleDeg,
     cornerSpan: Math.round(4 * up),
@@ -4467,7 +4673,6 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
 
   onProgress?.(46, '保边正则与清理碎屑');
   await maybeYield();
-  // v10.3 先消除局部夹层抗锯齿伪色带（避免后续 MRF/众数滤波/小域归并把伪色块随机吞入错误邻域造成字缘毛刺）
   if (params.blendAware && kind !== 'photo') {
     suppressSandwichedEdges(seg, upImg.data);
   }
@@ -4477,7 +4682,7 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
   for (let i = 0; i < params.modeFilterPasses; i++) {
     modeFilterLabels(seg.labels, seg.width, seg.height);
   }
-  for (let r = 0; r < 3; r++) {
+  for (let r = 0; r < 4; r++) {
     if (mergeSmallRegions(seg, params.minRegionArea, params.mergeByColor) === 0) break;
   }
   compactPalette(seg);

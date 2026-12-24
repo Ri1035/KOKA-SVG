@@ -4,10 +4,10 @@
 
 ---
 
-## 一、当前精确基线（2026-12-24）
+## 一、当前精确基线（2026-12-25）
 
 - **GitHub 仓库**：`https://github.com/Ri1035/KOKA-SVG`（原 `Ri1035/vectorkit`，默认分支 `main`，开发者 `Ri1035 <koka2996978242@outlook.com>`）。
-- **当前最新基线**：版本 **`v10.3`**（在 `v10.2` 基准上吸收 Vector Magic 实测与官方导出规律，完成双轨空间感知调色板、逐区域代表色重估 + Lab 颜色聚类、局部夹层抗锯齿伪色带消除、VM 风格三阶段 L1 轮廓精修、8-邻环保桥/小孔防塌缩/短链阻尼、`#rrggbbff` 直出分组与四图扫参最优 `0.15` 描边补偿；**零额外外挂模型与存储依赖**），已同步推送 `origin/main`、发布 GitHub Release 并部署至 Cloudflare Pages。
+- **当前最新基线**：版本 **`v10.4`**（以 `v10.2` 为干净底座重构并精选吸收 `v10.3` 零回归增益与 Vector Magic 逆向实证：同色独立可拖拽 `<path>` + `<g id="#rrggbbff">` 分组与 SVGO 保真、DAG 防死循环颜色感知碎块吸收、面积归一化夹层伪边消除与零面积退化环过滤、高分色数防爆炸聚类、恒定死区三阶段 L1 精修与小闭环防塌缩；**零额外外挂模型与存储依赖**），已同步推送 `origin/main`、发布 GitHub Release 并部署至 Cloudflare Pages。
 - **线上生产地址**：`https://vectorkit.pages.dev`（Cloudflare Pages 项目名 `vectorkit`，Branch `main`）。
 - **专属 Cloudflare R2 AI 模型仓（`vectorkit-models`）**：公开域名 `https://pub-fd9dfde9afe14a91be8d1ec991954f07.r2.dev/`（全量 `Cache-Control: public, max-age=31536000, immutable` + `CORS *`）：
   - `ai-runtime/v2/`：`onnxruntime-web@1.22.0`（WebGPU JSEP 包 + 轻量 WASM SIMD 包）

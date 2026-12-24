@@ -357,10 +357,14 @@ console.log('\n=== v9.3 亚像素精绘引擎 + 一屏五页工作台与 1:1 图
   ok(PRESETS.precision.detail.opts.kind === 'art_blended',
     '高保真细节预设使用 art_blended 抗锯齿模式（避免 18 万节点退化）');
   const precSrc = fs.readFileSync(path.join(root, 'precision-engine.js'), 'utf8');
-  ok(/opts\.strokeComp \? 0\.15 : 0/.test(precSrc), '精绘引擎 cutout 默认描边补偿宽度为 v10.3 四图扫参最优 0.15');
+  ok(/opts\.strokeComp \? 0\.15 : 0/.test(precSrc), '精绘引擎 cutout 默认描边补偿宽度为四图扫参最优 0.15');
   ok(/function suppressSandwichedEdges/.test(precSrc) && /function hasMissedSolidPatch/.test(precSrc)
     && /function refineComponentColors/.test(precSrc) && /<g id="\$\{hex\}\$\{aHex\}">/.test(precSrc),
-    'v10.3 空间感知调色板 / 逐区域重估聚类 / 夹层伪边消除 / #RRGGBBAA 分组已就位');
+    '空间感知调色板 / 面积归一化逐区域重估聚类 / 夹层伪边消除 / #RRGGBBAA 分组已就位');
+  ok(/canAbsorbInto/.test(precSrc) && /function polyMetrics/.test(precSrc) && /matchHoles/.test(precSrc),
+    'v10.4 DAG 防震荡碎块吸收 / 零面积退化环过滤 / 逐图形独立 <path> 孔洞配对已就位');
+  ok(/collapseGroups:\s*false[\s\S]{0,60}mergePaths:\s*false[\s\S]{0,60}cleanupIds:\s*false/.test(src),
+    'v10.4 SVGO 对精绘与图标输出保留 <g id="#rrggbbff"> 与独立 <path>（不焊死路径）');
   const matteSrc = fs.readFileSync(path.join(root, 'matte.js'), 'utf8');
   ok(!/\(b - kb\) \* 0\.11/.test(matteSrc) && /export function protectInteriorFromMatte/.test(matteSrc),
     'matte.js 已修复蓝色通道色差低估并内置内部同色保护');

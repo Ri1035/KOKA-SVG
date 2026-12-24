@@ -870,9 +870,20 @@ function applySvgColorRemap(svgText, remap) {
   let out = svgText;
   for (const [fromHex, toHex] of entries) {
     if (!fromHex || !toHex || fromHex.toLowerCase() === toHex.toLowerCase()) continue;
-    const esc = fromHex.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(fill|stroke|stop-color)=["']${esc}["']`, 'gi');
-    out = out.replace(re, `$1="${toHex.toLowerCase()}"`);
+    const fLow = fromHex.toLowerCase();
+    const tLow = toHex.toLowerCase();
+    const variants = [fLow];
+    if (/^#[0-9a-f]{6}$/.test(fLow) && fLow[1] === fLow[2] && fLow[3] === fLow[4] && fLow[5] === fLow[6]) {
+      variants.push('#' + fLow[1] + fLow[3] + fLow[5]);
+    }
+    for (const v of variants) {
+      const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(fill|stroke|stop-color)=["']${esc}["']`, 'gi');
+      out = out.replace(re, `$1="${tLow}"`);
+    }
+    const escFull = fLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const reG = new RegExp(`(<g\\b[^>]*\\bid=["'])${escFull}([0-9a-f]{2}["'])`, 'gi');
+    out = out.replace(reG, `$1${tLow}$2`);
   }
   return out;
 }
@@ -1603,7 +1614,9 @@ async function runVectorize(force) {
         svgText = await svgoOptimize(svgText, {
           multipass: true,
           floatPrecision: isPrecision ? 2 : 3,
-          plugins: ['preset-default']
+          plugins: isPrecision
+            ? [{ name: 'preset-default', params: { overrides: { collapseGroups: false, mergePaths: false, cleanupIds: false } } }]
+            : ['preset-default']
         });
         svgoMs = performance.now() - t1;
       } catch (e) {
@@ -3761,7 +3774,7 @@ if ($('#iconBatchBar')) {
           try {
             sqSvg = await svgoOptimize(sqSvg, {
               multipass: true, floatPrecision: 2,
-              plugins: [{ name: 'preset-default', params: { overrides: { cleanupIds: false } } }]
+              plugins: [{ name: 'preset-default', params: { overrides: { collapseGroups: false, mergePaths: false, cleanupIds: false } } }]
             });
           } catch {}
           entries.push({ name: `${uniq}/${uniq}.svg`, bytes: sqSvg });
@@ -3872,7 +3885,7 @@ async function ensureIconSvg(opts) {
     svgText = await svgoOptimize(svgText, {
       multipass: true,
       floatPrecision: 2,
-      plugins: [{ name: 'preset-default', params: { overrides: { cleanupIds: false } } }]
+      plugins: [{ name: 'preset-default', params: { overrides: { collapseGroups: false, mergePaths: false, cleanupIds: false } } }]
     });
   } catch (e) {
     console.warn('图标 SVG 压缩跳过', e);

@@ -227,4 +227,31 @@ const ok = (cond, msg) => {
   ok(!rRes.svg.includes('<linearGradient '), '径向渐变未被线性模型错误拆带');
 }
 
+/* 7. v10.3 回归：直出 #RRGGBBAA 颜色分组 + 隔离实体中间色保全（防 okBlend 误吞触控板类色块） */
+{
+  const w = 160, h = 160;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let r = 255, g = 255, b = 255;
+      // 深蓝机身 + 浅青屏幕 + 黑框隔开的共线浅天蓝触控板（RGB 落在机身与屏幕连线上）
+      if (x >= 18 && x <= 142 && y >= 18 && y <= 142) { r = 36; g = 137; b = 229; }
+      if (x >= 28 && x <= 132 && y >= 28 && y <= 84) { r = 177; g = 231; b = 241; }
+      if (x >= 50 && x <= 110 && y >= 94 && y <= 132) { r = 5; g = 5; b = 5; }
+      if (x >= 55 && x <= 105 && y >= 99 && y <= 127) { r = 78; g = 171; b = 242; }
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255;
+    }
+  }
+  const res = await vectorizePrecision(rgba, w, h, {
+    kind: 'art_blended', quality: 'medium', layout: 'cutout',
+    dropWhiteBg: true, strokeComp: true, yieldUI: false
+  });
+  const hasTrackpad = res.palette.some(([r, g, b]) => Math.hypot(r - 78, g - 171, b - 242) < 16);
+  const hasGroup = /<g id="#[0-9a-f]{6}ff">/i.test(res.svg);
+  const hasStroke015 = res.svg.includes('stroke-width="0.15"');
+  ok(hasTrackpad, 'v10.3 空间感知调色板保全与两主色共线的隔离实心色块（触控板）');
+  ok(hasGroup && hasStroke015, 'v10.3 cutout 输出 <g id="#rrggbbff"> 分组与默认 0.15 描边补偿');
+}
+
 process.exit(fail ? 1 : 0);

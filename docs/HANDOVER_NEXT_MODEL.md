@@ -4,16 +4,16 @@
 
 ---
 
-## 一、当前精确基线（2026-12-14）
+## 一、当前精确基线（2026-12-24）
 
-- **GitHub 仓库**：`https://github.com/Ri1035/vectorkit`（默认分支 `main`，开发者 `Ri1035 <koka2996978242@outlook.com>`）。
-- **当前最新基线**：版本 **`v10.2`**（在 `v10.0` 全渐变亚像素精绘 + 全平台图标套件 + 全面审查与 `v10.1` R2 自托管 AI 2× 高清修复 + ORT 1.22 WebGPU 加速的基础上，完成 `README.md` 重构美化与全仓 38 份文档校验对齐），已同步推送 `origin/main`、发布 GitHub Release 并部署至 Cloudflare Pages。
+- **GitHub 仓库**：`https://github.com/Ri1035/KOKA-SVG`（原 `Ri1035/vectorkit`，默认分支 `main`，开发者 `Ri1035 <koka2996978242@outlook.com>`）。
+- **当前最新基线**：版本 **`v10.3`**（在 `v10.2` 基准上吸收 Vector Magic 实测与官方导出规律，完成双轨空间感知调色板、逐区域代表色重估 + Lab 颜色聚类、局部夹层抗锯齿伪色带消除、VM 风格三阶段 L1 轮廓精修、8-邻环保桥/小孔防塌缩/短链阻尼、`#rrggbbff` 直出分组与四图扫参最优 `0.15` 描边补偿；**零额外外挂模型与存储依赖**），已同步推送 `origin/main`、发布 GitHub Release 并部署至 Cloudflare Pages。
 - **线上生产地址**：`https://vectorkit.pages.dev`（Cloudflare Pages 项目名 `vectorkit`，Branch `main`）。
 - **专属 Cloudflare R2 AI 模型仓（`vectorkit-models`）**：公开域名 `https://pub-fd9dfde9afe14a91be8d1ec991954f07.r2.dev/`（全量 `Cache-Control: public, max-age=31536000, immutable` + `CORS *`）：
   - `ai-runtime/v2/`：`onnxruntime-web@1.22.0`（WebGPU JSEP 包 + 轻量 WASM SIMD 包）
   - `ai-upscale/v1/2xNomosUni_compact_otf_medium.onnx`（2.30 MB，CC-BY-4.0）
   - `ai-matte/v1/isnet-general-use-q8.onnx`（42.4 MB，Apache-2.0，保留历史路径不令旧缓存失效）
-- **回滚基线标签**：`v8.8`（提交 `1c12930`，Git Tag + GitHub Release 已保留，仅在用户要求回退时使用）。
+- **回滚基线标签**：`v10.2`（提交 `a6a8da3`，精绘引擎升级前稳定基线）与 `v8.8`（提交 `1c12930`，旧引擎历史基线），Git Tag + GitHub Release 均已保留，仅在用户要求回退时使用。
 
 ---
 

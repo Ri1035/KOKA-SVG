@@ -406,6 +406,7 @@ function computeSpatialInteriorStats(rgba, w, h, list) {
   const tot = new Uint32Array(m);
   const intr = new Uint32Array(m);
   const core3 = new Uint32Array(m);
+  const adj = new Uint32Array(m * m);
 
   for (let sy = 0; sy < sh; sy++) {
     const y = sy * step;
@@ -431,17 +432,24 @@ function computeSpatialInteriorStats(rgba, w, h, list) {
     for (let sx = 1; sx < sw - 1; sx++) {
       const c = grid[sRow + sx];
       if (c < 0) continue;
-      if (grid[sRow + sx - 1] === c && grid[sRow + sx + 1] === c &&
-          grid[sRow - sw + sx] === c && grid[sRow + sw + sx] === c) {
+      const l = grid[sRow + sx - 1], r = grid[sRow + sx + 1];
+      const u = grid[sRow - sw + sx], d = grid[sRow + sw + sx];
+      if (l === c && r === c && u === c && d === c) {
         intr[c]++;
         if (grid[sRow - sw + sx - 1] === c && grid[sRow - sw + sx + 1] === c &&
             grid[sRow + sw + sx - 1] === c && grid[sRow + sw + sx + 1] === c) {
           core3[c]++;
         }
+      } else {
+        const base = c * m;
+        if (l >= 0 && l !== c) adj[base + l]++;
+        if (r >= 0 && r !== c) adj[base + r]++;
+        if (u >= 0 && u !== c) adj[base + u]++;
+        if (d >= 0 && d !== c) adj[base + d]++;
       }
     }
   }
-  return { tot, intr, core3, totalPx: sw * sh };
+  return { tot, intr, core3, adj, stride: m, totalPx: sw * sh };
 }
 
 /**
@@ -462,21 +470,24 @@ function pruneBlendColors(pal, total, rgba, w, h, quality = 'medium') {
     for (let i = 0; i < list.length; i++) {
       if (list.length <= 2) continue;
       let isThinRibbon = false;
+      let isUltraThin = false;
+      let oi = -1;
       if (spatial) {
-        const oi = origIdx[i];
+        oi = origIdx[i];
         const tc = spatial.tot[oi];
         const ic = spatial.intr[oi];
         const c3 = spatial.core3[oi];
         const intrRatio = tc > 0 ? ic / tc : 0;
         const coreRatio = tc > 0 ? c3 / tc : 0;
-        // 真正的二维实心色块（如小按钮/狗鼻/袖口/石头）具备较高的内点率与 3×3 实心核占比；
-        // 细带状抗锯齿毛边（如紧贴长黑描边的深灰/中灰）即便总像素多，其 intrRatio 与 coreRatio 极低。
+        // 真正的二维实心色块（如小按钮/狗鼻/嘴套/触控板）具备较高的内点率与 3×3 实心核占比；
+        // 细带状抗锯齿毛边与 JPEG 4:2:0 晕边即便总像素多，其 intrRatio 与 coreRatio 极低甚至为 0。
         const isSolid2D = tc > 0 && (
           (intrRatio >= 0.28 && (c3 >= 4 || ic >= 10)) ||
           (coreRatio >= 0.16 && c3 >= 16)
         );
         if (isSolid2D) continue;
         isThinRibbon = tc > 0 && intrRatio < 0.20 && coreRatio < 0.08;
+        isUltraThin = tc >= 10 && intrRatio < 0.04 && coreRatio < 0.015;
       }
       const weightCap = isThinRibbon ? total * 0.065 : total * 0.035;
       if (list[i].w > weightCap) continue;
@@ -484,6 +495,7 @@ function pruneBlendColors(pal, total, rgba, w, h, quality = 'medium') {
       const v = list[i].rgb;
       let isBlend = false;
       const distThr2 = isThinRibbon ? (17 * 17) : (14 * 14);
+      const ultraThr2 = 30 * 30;
       outer: for (let a = 0; a < list.length; a++) {
         if (a === i) continue;
         const ca = list[a].rgb;
@@ -492,6 +504,17 @@ function pruneBlendColors(pal, total, rgba, w, h, quality = 'medium') {
           const cb = list[b].rgb;
           const d2 = blendDist2Rgb(v[0], v[1], v[2], ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], 0.04, 0.96);
           if (d2 >= 0 && d2 < distThr2) { isBlend = true; break outer; }
+          // v10.3: 夹层 JPEG 4:2:0 晕边剔除 —— 几乎零内点且同时紧贴 (a,b) 两主色边界时，放宽垂距至 30
+          if (isUltraThin && spatial && d2 >= 0 && d2 < ultraThr2) {
+            const oa = origIdx[a], ob = origIdx[b], st = spatial.stride;
+            let bSum = 0;
+            for (let q = 0; q < st; q++) bSum += spatial.adj[oi * st + q];
+            if (bSum > 0) {
+              const fa = spatial.adj[oi * st + oa] / bSum;
+              const fb = spatial.adj[oi * st + ob] / bSum;
+              if (fa >= 0.08 && fb >= 0.08) { isBlend = true; break outer; }
+            }
+          }
         }
       }
       if (isBlend) { list.splice(i, 1); origIdx.splice(i, 1); removed = true; break; }
@@ -536,6 +559,7 @@ function evaluatePalette(pb, palette, radius, blends, accentDE, accentMinW) {
   let inside = 0;
   let missedAccent = false;
   const accentBuckets = accentMinW > 0 ? new Float32Array(512) : null;
+  const missedBucketSet = accentBuckets ? new Set() : null;
 
   for (let i = 0; i < pb.n; i++) {
     const li = pb.L[i], ai = pb.A[i], bi = pb.B[i];
@@ -564,10 +588,86 @@ function evaluatePalette(pb, palette, radius, blends, accentDE, accentMinW) {
     } else if (accentBuckets && minD2 >= accentD2) {
       const bk = ((Math.round(pb.R[i]) >> 5) << 6) | ((Math.round(pb.G[i]) >> 5) << 3) | (Math.round(pb.BL[i]) >> 5);
       accentBuckets[bk] += pb.W[i];
-      if (accentBuckets[bk] >= accentMinW) missedAccent = true;
+      if (accentBuckets[bk] >= accentMinW) {
+        missedAccent = true;
+        missedBucketSet.add(bk);
+      }
     }
   }
-  return { frac: inside / Math.max(1, pb.total), missedAccent };
+  return { frac: inside / Math.max(1, pb.total), missedAccent, missedBucketSet };
+}
+
+/**
+ * v10.3 空间感知未覆盖实体色块检测（统一守卫 okBlend 与 accentBuckets）：
+ * - 防止与两主色共线的真实二维实心色块（触控板、狗鼻、嘴套、腮红）被 okBlend 提前吞并；
+ * - 防止沿长轮廓堆积的 JPEG 4:2:0 / AA 零内点晕边（如 3in1 的 #3362c5/#e49573）假触发 missedAccent！
+ */
+function hasMissedSolidPatch(rgba, w, h, palette, radius, minCores = 12, accentBucketSet = null) {
+  if (!rgba || w < 6 || h < 6 || !palette.length) return false;
+  const m = palette.length;
+  const pL = new Float32Array(m), pA = new Float32Array(m), pB = new Float32Array(m);
+  for (let i = 0; i < m; i++) {
+    const lab = rgbToLab(palette[i][0], palette[i][1], palette[i][2]);
+    pL[i] = lab[0]; pA[i] = lab[1]; pB[i] = lab[2];
+  }
+  const r2 = radius * radius;
+  const step = Math.max(1, Math.floor(Math.max(w, h) / 600));
+  const sw = Math.ceil(w / step), sh = Math.ceil(h / step);
+  const miss = new Uint8Array(sw * sh);
+  const rgbCache = new Map();
+
+  for (let sy = 0; sy < sh; sy++) {
+    const row = sy * step * w;
+    const sRow = sy * sw;
+    for (let sx = 0; sx < sw; sx++) {
+      const i = (row + sx * step) * 4;
+      if (rgba[i + 3] < 128) continue;
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+      const key = (r << 16) | (g << 8) | b;
+      let flag = rgbCache.get(key);
+      if (flag === undefined) {
+        const lab = rgbToLab(r, g, b);
+        let minD2 = Infinity;
+        for (let j = 0; j < m; j++) {
+          const dl = lab[0] - pL[j], da = lab[1] - pA[j], db = lab[2] - pB[j];
+          const d = dl * dl + da * da + db * db;
+          if (d < minD2) minD2 = d;
+        }
+        flag = minD2 > r2 ? 1 : 0;
+        rgbCache.set(key, flag);
+      }
+      miss[sRow + sx] = flag;
+    }
+  }
+
+  // 仅统计颜色平坦一致的 3×3 未覆盖实心核（剔除抗锯齿边与噪点）；
+  // 若该桶同时触发了高对比 missedAccent，阈值收紧到 4 核以保全极小高对比点缀（如红点/高光）。
+  const buckets = new Uint16Array(512);
+  const near = (i1, i2) => (
+    Math.abs(rgba[i1] - rgba[i2]) <= 18 &&
+    Math.abs(rgba[i1 + 1] - rgba[i2 + 1]) <= 18 &&
+    Math.abs(rgba[i1 + 2] - rgba[i2 + 2]) <= 18
+  );
+  for (let sy = 1; sy < sh - 1; sy++) {
+    const sRow = sy * sw;
+    const y = sy * step;
+    for (let sx = 1; sx < sw - 1; sx++) {
+      const p = sRow + sx;
+      if (!miss[p] || !miss[p - 1] || !miss[p + 1] || !miss[p - sw] || !miss[p + sw] ||
+          !miss[p - sw - 1] || !miss[p - sw + 1] || !miss[p + sw - 1] || !miss[p + sw + 1]) continue;
+      const x = sx * step;
+      const ci = (y * w + x) * 4;
+      if (!near(ci, (y * w + Math.max(0, x - step)) * 4) ||
+          !near(ci, (y * w + Math.min(w - 1, x + step)) * 4) ||
+          !near(ci, (Math.max(0, y - step) * w + x) * 4) ||
+          !near(ci, (Math.min(h - 1, y + step) * w + x) * 4)) continue;
+      const bk = ((rgba[ci] >> 5) << 6) | ((rgba[ci + 1] >> 5) << 3) | (rgba[ci + 2] >> 5);
+      buckets[bk]++;
+      const need = (accentBucketSet && accentBucketSet.has(bk)) ? 4 : minCores;
+      if (buckets[bk] >= need) return true;
+    }
+  }
+  return false;
 }
 
 function autoArtPalette(pb, kind, quality, rgba, w, h) {
@@ -578,14 +678,27 @@ function autoArtPalette(pb, kind, quality, rgba, w, h) {
   const accentMinW = Math.max(14, pb.total * (quality === 'high' ? 0.00012 : quality === 'low' ? 0.00028 : 0.0002));
   const maxK = Math.min(32, pb.n);
   const blends = kind === 'art_blended';
+  const minSolidCores = quality === 'high' ? 8 : quality === 'low' ? 20 : 12;
 
   let best = [[255, 255, 255]];
+  let lastLen = 0;
+  let stagnant = 0;
   for (let k = 1; k <= maxK; k++) {
     const km = kmeansLab(pb, k);
     const pal = pruneBlendColors(clusterColors(pb, km, kind), pb.total, rgba, w, h, quality);
     const ev = evaluatePalette(pb, pal, radius, blends, accentDE, accentMinW);
     best = pal;
-    if (ev.frac >= target && !ev.missedAccent) break;
+    if (pal.length <= lastLen) stagnant++;
+    else { lastLen = pal.length; stagnant = 0; }
+    if (ev.frac >= target) {
+      if (!blends) {
+        if (!ev.missedAccent) break;
+      } else {
+        const missedSolid = hasMissedSolidPatch(rgba, w, h, pal, radius, minSolidCores, ev.missedAccent ? ev.missedBucketSet : null);
+        if (!missedSolid) break;
+      }
+      if (stagnant >= 4) break;
+    }
   }
   return best;
 }
@@ -881,7 +994,30 @@ function modeFilterLabels(labels, w, h) {
         if (cCnt[k] > bestN) { bestN = cCnt[k]; bestL = cLbl[k]; }
       }
       if (bestL !== cur && curN <= 2 && bestN >= 5) {
-        labels[p] = bestL;
+        // v10.3 数字拓扑保桥守护：统计 8-邻环 (N,NE,E,SE,S,SW,W,NW) 中与 cur 同色的连通段数；
+        // 若移除中心像素会切断两个原本连通的同色弧（如 1.5~2px 细圆环/文字细笔画），拒绝翻转！
+        let isBridge = false;
+        if (x > 0 && x + 1 < w && y > 0 && y + 1 < h) {
+          const r0 = src[(y - 1) * w + x] === cur ? 1 : 0;
+          const r1 = src[(y - 1) * w + x + 1] === cur ? 1 : 0;
+          const r2 = src[y * w + x + 1] === cur ? 1 : 0;
+          const r3 = src[(y + 1) * w + x + 1] === cur ? 1 : 0;
+          const r4 = src[(y + 1) * w + x] === cur ? 1 : 0;
+          const r5 = src[(y + 1) * w + x - 1] === cur ? 1 : 0;
+          const r6 = src[y * w + x - 1] === cur ? 1 : 0;
+          const r7 = src[(y - 1) * w + x - 1] === cur ? 1 : 0;
+          let transitions = 0;
+          if (!r0 && r1) transitions++;
+          if (!r1 && r2) transitions++;
+          if (!r2 && r3) transitions++;
+          if (!r3 && r4) transitions++;
+          if (!r4 && r5) transitions++;
+          if (!r5 && r6) transitions++;
+          if (!r6 && r7) transitions++;
+          if (!r7 && r0) transitions++;
+          if (transitions >= 2) isBridge = true;
+        }
+        if (!isBridge) labels[p] = bestL;
       }
     }
   }
@@ -1004,6 +1140,245 @@ function compactPalette(seg) {
   if (nextPal.length === seg.palette.length) return;
   for (let i = 0; i < seg.labels.length; i++) seg.labels[i] = remap[seg.labels[i]];
   seg.palette = nextPal;
+}
+
+/**
+ * v10.3 Flexible 逐区域内部代表色重估 + Lab 颜色聚类（Color Clustering）：
+ * 对每个连通域提取远离边界的纯内部采样点（避开抗锯齿混色边缘），若该区域中位色显著偏离当前全局色
+ * （且并非渐变区域），则分配精准代表色，再以 clusterDE 做加权 Lab 聚类合并肉眼相近色，
+ * 兼具 Vector Magic 逐块保色精度与清爽色板（杜绝 48 个近重复色碎片）。
+ */
+function refineComponentColors(seg, upRgba, quality = 'medium', opts = {}) {
+  const { width: w, height: h, labels, palette } = seg;
+  const up = Math.max(1, seg.scale || 1);
+  const n = w * h;
+  if (!upRgba || upRgba.length !== n * 4) return 0;
+
+  const comp = new Int32Array(n).fill(-1);
+  const stack = new Int32Array(n);
+  const minPx = Math.max(24, Math.round(28 * up * up));
+  const minIntr = Math.max(12, Math.round(14 * up * up));
+  const splitDE = quality === 'high' ? 3.5 : quality === 'low' ? 6.5 : 4.5;
+  const clusterDE = opts.clusterDE ?? (quality === 'high' ? 3.2 : quality === 'low' ? 6.2 : 4.5);
+  const clusterDE2 = clusterDE * clusterDE;
+  const splitDE2 = splitDE * splitDE;
+
+  const baseLabs = palette.map(e => rgbToLab(e.rgb[0], e.rgb[1], e.rgb[2]));
+  const updates = [];
+  const pxlBuf = [];
+  const medOf = (arr) => { arr.sort((a, b) => a - b); return arr[arr.length >> 1]; };
+
+  for (let s = 0; s < n; s++) {
+    if (comp[s] !== -1) continue;
+    const lbl = labels[s];
+    if (!palette[lbl] || palette[lbl].transparent) { comp[s] = -2; continue; }
+    let sp = 0;
+    comp[s] = 1;
+    stack[sp++] = s;
+    pxlBuf.length = 0;
+    while (sp > 0) {
+      const i = stack[--sp];
+      pxlBuf.push(i);
+      const x = i % w, y = (i - x) / w;
+      if (x > 0 && comp[i - 1] === -1 && labels[i - 1] === lbl) { comp[i - 1] = 1; stack[sp++] = i - 1; }
+      if (x + 1 < w && comp[i + 1] === -1 && labels[i + 1] === lbl) { comp[i + 1] = 1; stack[sp++] = i + 1; }
+      if (y > 0 && comp[i - w] === -1 && labels[i - w] === lbl) { comp[i - w] = 1; stack[sp++] = i - w; }
+      if (y + 1 < h && comp[i + w] === -1 && labels[i + w] === lbl) { comp[i + w] = 1; stack[sp++] = i + w; }
+    }
+    if (pxlBuf.length < minPx) continue;
+
+    // 抽样严格内部点（4 邻域同标签且距离 1..up 像素均同标签）
+    const stride = pxlBuf.length > 6000 ? Math.floor(pxlBuf.length / 2000) : 1;
+    const rs = [], gs = [], bs = [];
+    for (let k = 0; k < pxlBuf.length; k += stride) {
+      const i = pxlBuf[k];
+      const x = i % w, y = (i - x) / w;
+      if (x < up || y < up || x + up >= w || y + up >= h) continue;
+      if (labels[i - 1] !== lbl || labels[i + 1] !== lbl || labels[i - w] !== lbl || labels[i + w] !== lbl) continue;
+      if (up > 1 && (labels[i - up] !== lbl || labels[i + up] !== lbl || labels[i - up * w] !== lbl || labels[i + up * w] !== lbl)) continue;
+      const qi = i * 4;
+      if (upRgba[qi + 3] < 200) continue;
+      rs.push(upRgba[qi]); gs.push(upRgba[qi + 1]); bs.push(upRgba[qi + 2]);
+    }
+    if (rs.length < minIntr) continue;
+    const mr = medOf(rs), mg = medOf(gs), mb = medOf(bs);
+    // 跳过内部色差跨度过大的渐变区域（交由 detectAndFitGradients 拟合原生渐变）
+    const q1 = rs.length >> 2, q3 = (rs.length * 3) >> 2;
+    const iqr = Math.max(rs[q3] - rs[q1], gs[q3] - gs[q1], bs[q3] - bs[q1]);
+    if (iqr > 22) continue;
+
+    const mLab = rgbToLab(mr, mg, mb);
+    const bLab = baseLabs[lbl];
+    const dl = mLab[0] - bLab[0], da = mLab[1] - bLab[1], db = mLab[2] - bLab[2];
+    if (dl * dl + da * da + db * db < splitDE2) continue;
+    updates.push({ pixels: pxlBuf.slice(), rgb: [mr, mg, mb], lab: mLab, weight: rs.length });
+  }
+
+  if (!updates.length) return 0;
+
+  // Color Clustering：与已有非透明色板或新增簇做 Lab 聚类，杜绝 VM 式近重复碎片
+  const palLabs = palette.map((e, i) => ({ idx: i, lab: baseLabs[i], trans: !!e.transparent }));
+  const clusters = []; // { idx, rgb, lab, w }
+  let added = 0;
+
+  // 先按权重从大到小稳定聚类
+  updates.sort((a, b) => b.weight - a.weight);
+  for (const u of updates) {
+    let pickIdx = -1, bestD2 = clusterDE2;
+    for (const p of palLabs) {
+      if (p.trans) continue;
+      const dl = u.lab[0] - p.lab[0], da = u.lab[1] - p.lab[1], db = u.lab[2] - p.lab[2];
+      const d2 = dl * dl + da * da + db * db;
+      if (d2 < bestD2) { bestD2 = d2; pickIdx = p.idx; }
+    }
+    if (pickIdx >= 0) {
+      for (let i = 0; i < u.pixels.length; i++) labels[u.pixels[i]] = pickIdx;
+      continue;
+    }
+    let bestC = null;
+    for (const c of clusters) {
+      const dl = u.lab[0] - c.lab[0], da = u.lab[1] - c.lab[1], db = u.lab[2] - c.lab[2];
+      const d2 = dl * dl + da * da + db * db;
+      if (d2 < bestD2) { bestD2 = d2; bestC = c; }
+    }
+    if (bestC) {
+      const tw = bestC.w + u.weight;
+      bestC.rgb = [
+        Math.round((bestC.rgb[0] * bestC.w + u.rgb[0] * u.weight) / tw),
+        Math.round((bestC.rgb[1] * bestC.w + u.rgb[1] * u.weight) / tw),
+        Math.round((bestC.rgb[2] * bestC.w + u.rgb[2] * u.weight) / tw)
+      ];
+      bestC.lab = rgbToLab(bestC.rgb[0], bestC.rgb[1], bestC.rgb[2]);
+      bestC.w = tw;
+      palette[bestC.idx].rgb = bestC.rgb;
+      for (let i = 0; i < u.pixels.length; i++) labels[u.pixels[i]] = bestC.idx;
+    } else {
+      const newIdx = palette.length;
+      palette.push({ rgb: [...u.rgb], transparent: false, sourceAlpha: false, alpha: 255 });
+      clusters.push({ idx: newIdx, rgb: [...u.rgb], lab: u.lab, w: u.weight });
+      for (let i = 0; i < u.pixels.length; i++) labels[u.pixels[i]] = newIdx;
+      added++;
+    }
+  }
+  return added;
+}
+
+/**
+ * v10.3 局部夹层抗锯齿伪色带消除（Local Sandwiched AA Fringe Suppression）：
+ * 当全局调色板包含多种中间色（如插画里的狗鼻/嘴套/腮红）时，文字或轮廓边缘的 1~2px 抗锯齿过渡像素
+ * 常会“巧合”落入某无关中间色（如 #ad7463/#8a594c/#5a433d）的 Voronoi 区间，导致平滑文字长出毛边并
+ * 炸裂出大量 T 型交汇点（典型案例如 bc.jpg 的 BonCho 字体边缘）。
+ * 此处检查每个细薄无厚度的连通域：若其边界主要由两个主色 (A, B) 夹成，且自身颜色落在 A↔B 连线附近，
+ * 则按每个像素在 A↔B 上的线性投影 t 将其逐像素归回 A 或 B，彻底消除边缘杂色结痂同时保全实心中间色块。
+ */
+function suppressSandwichedEdges(seg, upRgba) {
+  const { width: w, height: h, labels, palette } = seg;
+  const up = Math.max(1, seg.scale || 1);
+  const n = w * h;
+  if (!upRgba || upRgba.length !== n * 4 || palette.length < 3) return 0;
+
+  const comp = new Int32Array(n).fill(-1);
+  const stack = new Int32Array(n);
+  const pxls = [];
+  const maxThinArea = Math.round(900 * up * up);
+  // 极细 1px 边条的最大内点率上限（实心狗鼻/眼珠/触控板内点率 >= 0.28..0.59，远高于此）
+  const maxThinIntrRatio = up >= 2 ? 0.42 : 0.22;
+  const maxThinCoreRatio = up >= 2 ? 0.16 : 0.06;
+  const palRgb = palette.map(e => e.rgb);
+  let reassigned = 0;
+
+  const isLocalPairBlend = (r, g, b, ca, cb, tol2) => {
+    const d2 = blendDist2Rgb(r, g, b, ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], -0.05, 1.05);
+    if (d2 < 0 || d2 > tol2) return -1;
+    const abr = cb[0] - ca[0], abg = cb[1] - ca[1], abb = cb[2] - ca[2];
+    const len2 = abr * abr + abg * abg + abb * abb;
+    if (len2 < 25 * 25) return -1;
+    return ((r - ca[0]) * abr + (g - ca[1]) * abg + (b - ca[2]) * abb) / len2;
+  };
+
+  for (let s = 0; s < n; s++) {
+    if (comp[s] !== -1) continue;
+    const own = labels[s];
+    if (!palette[own] || palette[own].transparent) { comp[s] = -2; continue; }
+    let sp = 0;
+    comp[s] = 1;
+    stack[sp++] = s;
+    pxls.length = 0;
+    let intr = 0, core = 0;
+    const nbCounts = new Map();
+
+    while (sp > 0) {
+      const i = stack[--sp];
+      pxls.push(i);
+      const x = i % w, y = (i - x) / w;
+      let same4 = 0;
+      const checkNb = (ni) => {
+        const nl = labels[ni];
+        if (nl === own) {
+          same4++;
+          if (comp[ni] === -1) { comp[ni] = 1; stack[sp++] = ni; }
+        } else if (palette[nl] && !palette[nl].transparent) {
+          nbCounts.set(nl, (nbCounts.get(nl) || 0) + 1);
+        }
+      };
+      if (x > 0) checkNb(i - 1);
+      if (x + 1 < w) checkNb(i + 1);
+      if (y > 0) checkNb(i - w);
+      if (y + 1 < h) checkNb(i + w);
+      if (same4 === 4) {
+        intr++;
+        // up=2 时检查 ±up 的宽核，避免把 1px 宽的原图边缘误判成实心二维块
+        const step = up;
+        if (x >= step && x + step < w && y >= step && y + step < h &&
+            labels[i - step] === own && labels[i + step] === own &&
+            labels[i - step * w] === own && labels[i + step * w] === own &&
+            labels[i - step * w - step] === own && labels[i - step * w + step] === own &&
+            labels[i + step * w - step] === own && labels[i + step * w + step] === own) {
+          core++;
+        }
+      }
+    }
+
+    const sz = pxls.length;
+    if (sz === 0 || sz > maxThinArea || nbCounts.size < 2) continue;
+    if (intr / sz > maxThinIntrRatio || core / sz > maxThinCoreRatio) continue;
+    // 若核心像素数已较多（例如真实小色块/鼻头），绝不误删
+    if (core >= Math.max(10, Math.round(14 * up * up))) continue;
+
+    // 取接触周长最多的前 2 个不透明邻色 (A, B)
+    let aLbl = -1, aCnt = 0, bLbl = -1, bCnt = 0, bSum = 0;
+    for (const [nl, cnt] of nbCounts.entries()) {
+      bSum += cnt;
+      if (cnt > aCnt) { bLbl = aLbl; bCnt = aCnt; aLbl = nl; aCnt = cnt; }
+      else if (cnt > bCnt) { bLbl = nl; bCnt = cnt; }
+    }
+    if (aLbl < 0 || bLbl < 0 || bSum < 4) continue;
+    if (aCnt / bSum < 0.16 || bCnt / bSum < 0.16) continue;
+
+    const ca = palRgb[aLbl], cb = palRgb[bLbl];
+    const co = palRgb[own];
+    // 先验证本色确实接近 A↔B 线段（严格防止黑描边/深色细线被误夹）
+    const tolOwn = 22 * 22;
+    const tOwn = isLocalPairBlend(co[0], co[1], co[2], ca, cb, tolOwn);
+    if (tOwn < 0) continue;
+
+    // 确认该连通域大部分像素在原图中确实处于 A↔B 混合带内
+    const tolPx = 28 * 28;
+    let fitCnt = 0;
+    for (let k = 0; k < sz; k++) {
+      const qi = pxls[k] * 4;
+      if (isLocalPairBlend(upRgba[qi], upRgba[qi + 1], upRgba[qi + 2], ca, cb, tolPx) >= 0) fitCnt++;
+    }
+    if (fitCnt < sz * 0.72) continue;
+
+    for (let k = 0; k < sz; k++) {
+      const p = pxls[k], qi = p * 4;
+      const t = isLocalPairBlend(upRgba[qi], upRgba[qi + 1], upRgba[qi + 2], ca, cb, tolPx);
+      labels[p] = (t >= 0 ? t : tOwn) < 0.5 ? aLbl : bLbl;
+      reassigned++;
+    }
+  }
+  return reassigned;
 }
 
 function borderDominantLabel(seg) {
@@ -2407,11 +2782,15 @@ function taubinSmooth(pts, fixed, cyclic, passes) {
   const n = pts.length;
   if (n < 3 || passes <= 0) return;
   const m = cyclic ? n - 1 : n;
+  // v10.3 小孔洞/短环防塌缩上限：极小闭环（如指南针中心 10px 圆孔）最多 2~3 轮，防止被多轮平滑挤扁成豆状
+  const effPasses = cyclic
+    ? Math.min(passes, Math.max(2, Math.floor(m / 6)))
+    : Math.min(passes, Math.max(2, Math.floor(m / 4)));
   const sx = new Float64Array(n);
   const sy = new Float64Array(n);
   const factors = [0.5, -0.53];
 
-  for (let pass = 0; pass < passes; pass++) {
+  for (let pass = 0; pass < effPasses; pass++) {
     for (let fi = 0; fi < 2; fi++) {
       const f = factors[fi];
       for (let i = 0; i < n; i++) { sx[i] = pts[i].x; sy[i] = pts[i].y; }
@@ -3376,8 +3755,13 @@ function relaxJunctions(graph, prepared, segW, segH, scale) {
 
     const dx = cand.x - orig.x, dy = cand.y - orig.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > maxMove) {
-      const sc = maxMove / dist;
+    // v10.3 短链交汇点阻尼：防止极密星芒（如指南针八芒星）的交汇点被拉扯偏歪
+    let minLen = Infinity;
+    for (const a of arms) if (a.len < minLen) minLen = a.len;
+    const damp = Math.min(1, Math.max(0.32, minLen / Math.max(1, 8 * Math.max(1, scale))));
+    const effMax = maxMove * damp;
+    if (dist > effMax) {
+      const sc = effMax / dist;
       cand = { x: orig.x + dx * sc, y: orig.y + dy * sc };
     }
 
@@ -3422,14 +3806,49 @@ function finalizeChainCurve(prep, p, scale) {
 
   taubinSmooth(pts, fixed, closedSmooth, p.smoothPasses);
   if (p.l1Iters > 0) {
+    // v10.3 VM 风格三阶段轮廓精修（参考 code 3-5: 粗平滑 → 选择性角点穿孔 → 细收敛贴边）
+    const it0 = Math.max(3, Math.round(p.l1Iters * 0.45));
+    const it2 = Math.max(3, p.l1Iters - it0);
     vmL1Smooth(pts, targets, fixed, closedSmooth, {
-      iters: p.l1Iters,
+      iters: it0,
       scale,
-      wAngle: p.l1AngleWeight,
-      wPrior: p.l1PriorWeight,
-      wData: 1.4,
-      deadZone: p.l1DeadZone,
-      maxDrift: 0.85
+      wAngle: p.l1AngleWeight * 1.15,
+      wPrior: p.l1PriorWeight * 1.55,
+      wData: 1.05,
+      deadZone: p.l1DeadZone * 1.12,
+      maxDrift: 0.90
+    });
+    // Phase 1: 选择性角点穿孔（仅在两翼平直且转角够锐时固定为拐点，避免平滑过度圆化笔锋）
+    const pSpan = Math.max(2, Math.round(p.cornerSpan * 0.75));
+    const flatThr = 0.36 * Math.max(1, scale);
+    const cosPunc = Math.cos(108 * Math.PI / 180);
+    const lenP = closedSmooth ? m - 1 : m;
+    for (let i = closedSmooth ? 0 : pSpan; i < (closedSmooth ? lenP : m - pSpan); i++) {
+      if (fixed[i]) continue;
+      if (lenP < pSpan * 2 + 2) break;
+      const iL = closedSmooth ? (i + lenP - pSpan) % lenP : i - pSpan;
+      const iR = closedSmooth ? (i + pSpan) % lenP : i + pSpan;
+      const vx1 = pts[i].x - pts[iL].x, vy1 = pts[i].y - pts[iL].y;
+      const vx2 = pts[iR].x - pts[i].x, vy2 = pts[iR].y - pts[i].y;
+      const l1 = Math.hypot(vx1, vy1), l2 = Math.hypot(vx2, vy2);
+      if (l1 < 1e-4 || l2 < 1e-4) continue;
+      const dot = (vx1 * vx2 + vy1 * vy2) / (l1 * l2);
+      if (dot > cosPunc) continue;
+      const iLm = closedSmooth ? (i + lenP - (pSpan >> 1)) % lenP : i - (pSpan >> 1);
+      const iRm = closedSmooth ? (i + (pSpan >> 1)) % lenP : i + (pSpan >> 1);
+      const dL = Math.abs(vx1 * (pts[iLm].y - pts[iL].y) - vy1 * (pts[iLm].x - pts[iL].x)) / l1;
+      const dR = Math.abs(vx2 * (pts[iRm].y - pts[i].y) - vy2 * (pts[iRm].x - pts[i].x)) / l2;
+      if (dL <= flatThr && dR <= flatThr) fixed[i] = 1;
+    }
+    // Phase 2: 细收敛贴合亚像素 50% 边界（四图实测最优：对齐 VM stat_thresh_final 精细贴边）
+    vmL1Smooth(pts, targets, fixed, closedSmooth, {
+      iters: it2,
+      scale,
+      wAngle: p.l1AngleWeight * 0.65,
+      wPrior: p.l1PriorWeight * 0.45,
+      wData: 2.35,
+      deadZone: p.l1DeadZone * 0.52,
+      maxDrift: 0.72
     });
   }
   if (closedSmooth) pts[m - 1] = { x: pts[0].x, y: pts[0].y };
@@ -3448,7 +3867,7 @@ function finalizeChainCurve(prep, p, scale) {
   }
 
   const tol2 = p.fitTolerance * p.fitTolerance;
-  const straightTol = Math.max(p.fitTolerance * 0.78, p.snapEdges ? (0.16 * p.cornerSpan / 4) : 0);
+  const straightTol = Math.max(p.fitTolerance * 0.55, p.snapEdges ? (0.12 * p.cornerSpan / 4) : 0);
 
   let runs = [];
   if (p.cleanLines && p.curves === 'curves') {
@@ -3456,7 +3875,7 @@ function finalizeChainCurve(prep, p, scale) {
     for (const c of corners) sharp[c] = 1;
     if (closed && !closedSmooth) sharp[m - 1] = 1;
     const up = p.cornerSpan / 4;
-    const ltol = Math.max(0.2 * up, 0.6 * p.fitTolerance);
+    const ltol = Math.max(0.2 * up, 0.55 * p.fitTolerance);
     runs = placeLines(pts, breaks, sharp, closed, closedSmooth, {
       tol: ltol, sag: 0.4 * ltol, minLen: 6 * up, gap: 1.5 * up, reach: straightTol
     });
@@ -3470,7 +3889,7 @@ function finalizeChainCurve(prep, p, scale) {
     const a = breaks[bi], b = breaks[bi + 1];
     const d = pts.slice(a, b + 1);
     const rf = findRunFrom(a);
-    if (d.length <= 2 || (rf && rf[1] === b) || isStraight(d, straightTol)) {
+    if (d.length <= 2 || (rf && rf[1] === b) || (d.length >= 6 && isStraight(d, straightTol))) {
       segs.push({ type: 'L', end: d[d.length - 1] });
       continue;
     }
@@ -3494,12 +3913,12 @@ function finalizeChainCurve(prep, p, scale) {
 
     const fromIdx = segs.length;
     fitCubic(d, 0, d.length - 1, t1, t2, tol2, segs, 0);
-    mergeAdjacentCubics(d, segs, fromIdx, tol2);
-    straightenCubics(segs, fromIdx, d[0], p.fitTolerance * 0.14);
-    mergeCollinearLines(segs, fromIdx, d[0], p.fitTolerance * 0.14);
+    mergeAdjacentCubics(d, segs, fromIdx, tol2 * 1.15);
+    straightenCubics(segs, fromIdx, d[0], p.fitTolerance * 0.08);
+    mergeCollinearLines(segs, fromIdx, d[0], p.fitTolerance * 0.12);
   }
 
-  mergeCollinearLines(segs, 0, pts[0], p.fitTolerance * 0.12);
+  mergeCollinearLines(segs, 0, pts[0], p.fitTolerance * 0.10);
   return { start: pts[0], segs };
 }
 
@@ -3903,7 +4322,14 @@ function vectorImageToSvg(img, opts = {}) {
       const strokeAttr = strokeWidth > 0
         ? ` stroke="${hex}" stroke-width="${formatNum(strokeWidth, 2)}" stroke-linejoin="round"`
         : '';
-      pathLines.push(`<path fill="${hex}" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD(it.paths, precision)}"/>`);
+      const pXml = `<path fill="${hex}" fill-rule="evenodd"${opAttr}${strokeAttr} d="${pathsToD(it.paths, precision)}"/>`;
+      // v10.3 按直出 #RRGGBBAA 颜色分组（绝不预乘 RGB！保留 path fill 兼容既有工具与正则）
+      if (layout === 'cutout' && groupByColor) {
+        const aHex = Math.max(0, Math.min(255, Math.round(it.alpha))).toString(16).padStart(2, '0');
+        pathLines.push(`<g id="${hex}${aHex}">${pXml}</g>`);
+      } else {
+        pathLines.push(pXml);
+      }
     }
   }
 
@@ -3932,9 +4358,10 @@ function deriveParams(w, h, upscale, opts) {
     else if (quality === 'low') { area = 60; tol = 1.4; smooth = 4; }
     else { area = 20; tol = 0.9; smooth = 3; }
   } else {
-    if (quality === 'high') { area = 3.5; tol = 0.36; smooth = 2.5; }
-    else if (quality === 'low') { area = 24; tol = 0.95; smooth = 4.5; }
-    else { area = 9; tol = 0.53; smooth = 3.2; }
+    // v10.3 向 VM logo_aa min_num_pixels=0 原则靠拢：靠抗锯齿/夹层消融去噪，而非粗暴面积阈值吞细节
+    if (quality === 'high') { area = 2.5; tol = 0.36; smooth = 2.5; }
+    else if (quality === 'low') { area = 14; tol = 0.95; smooth = 4.5; }
+    else { area = 4.5; tol = 0.50; smooth = 3.2; }
   }
 
   if (kind === 'art_flat') { area *= 0.5; tol *= 1.8; smooth += 1; }
@@ -4040,6 +4467,10 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
 
   onProgress?.(46, '保边正则与清理碎屑');
   await maybeYield();
+  // v10.3 先消除局部夹层抗锯齿伪色带（避免后续 MRF/众数滤波/小域归并把伪色块随机吞入错误邻域造成字缘毛刺）
+  if (params.blendAware && kind !== 'photo') {
+    suppressSandwichedEdges(seg, upImg.data);
+  }
   if (params.mrfPasses > 0 && params.mrfBeta > 0) {
     mrfRefineLabels(seg, upImg.data, params.mrfBeta, params.mrfPasses);
   }
@@ -4050,6 +4481,12 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
     if (mergeSmallRegions(seg, params.minRegionArea, params.mergeByColor) === 0) break;
   }
   compactPalette(seg);
+
+  const flexiblePalette = opts.flexiblePalette !== undefined ? !!opts.flexiblePalette : (kind === 'art_blended');
+  if (flexiblePalette && !opts.palette && kind !== 'art_flat') {
+    refineComponentColors(seg, upImg.data, quality, { clusterDE: opts.clusterDE });
+    compactPalette(seg);
+  }
 
   // 可选用户自定义透明色（来自 v9.5 调色板交互，允许一键去除任意彩色背景）
   let strippedBgRgb = null;
@@ -4111,7 +4548,7 @@ export async function vectorizePrecision(rgba, width, height, opts = {}) {
   const layout = opts.layout === 'stacked' ? 'stacked' : 'cutout';
   const strokeWidth = opts.strokeWidth !== undefined
     ? Number(opts.strokeWidth)
-    : (layout === 'cutout' && opts.strokeComp ? 0.20 : 0);
+    : (layout === 'cutout' && opts.strokeComp ? 0.15 : 0);
 
   const svg = vectorImageToSvg(vecImg, {
     layout,

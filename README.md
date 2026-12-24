@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://vectorkit.pages.dev"><img src="https://img.shields.io/badge/在线体验-vectorkit.pages.dev-8B6FF0?style=for-the-badge&logo=cloudflarepages&logoColor=white" alt="在线体验" /></a>
-  <a href="https://github.com/Ri1035/vectorkit/releases/latest"><img src="https://img.shields.io/badge/Version-v10.2-A78BFA?style=for-the-badge" alt="Version v10.2" /></a>
+  <a href="https://github.com/Ri1035/vectorkit/releases/latest"><img src="https://img.shields.io/badge/Version-v10.3-A78BFA?style=for-the-badge" alt="Version v10.3" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-86EFAC?style=for-the-badge&labelColor=2A2340" alt="MIT License" /></a>
 </p>
 

@@ -1,6 +1,6 @@
 # VectorKit 文档索引
 
-> 本目录集中存放 KOKA-VectorKit 的视觉规范、演进规划、实测报告与变更记录（当前最新基线：**`v10.2`**）。
+> 本目录集中存放 KOKA-VectorKit 的视觉规范、演进规划、实测报告与变更记录（当前最新基线：**`v10.4`**）。
 > 项目概览与快速开始见仓库根目录的 [`../README.md`](../README.md)。
 
 ## 📐 设计与规范
@@ -15,7 +15,7 @@
 
 | 文档 | 说明 | 状态 |
 | --- | --- | --- |
-| [HANDOVER_NEXT_MODEL.md](./HANDOVER_NEXT_MODEL.md) | ★ **工程交接简报**：`v10.2` 基线、用户边界、验证纪律、R2 模型仓与文件索引 | **当前入口** |
+| [HANDOVER_NEXT_MODEL.md](./HANDOVER_NEXT_MODEL.md) | ★ **工程交接简报**：`v10.4` 基线、用户边界、验证纪律、R2 模型仓与文件索引 | **当前入口** |
 | [PLAN_ROADMAP_V9.md](./PLAN_ROADMAP_V9.md) | ★ **演进总纲**：一屏 UI、1:1 图标套件、亚像素渐变精绘引擎与按需 AI 外挂全路线 | **主线总纲** |
 | [PLAN_AI_UPSCALE_V101.md](./PLAN_AI_UPSCALE_V101.md) | **`v10.1` 专项实测**：三模型盲测选型（`2xNomosUni` 胜出）、WebGPU 提速 6.9× 与 ORT 1.22 架构 | 已完成 |
 | [PLAN_V99_V100.md](./PLAN_V99_V100.md) | **`v9.9` – `v10.0` 专项**：`<radialGradient>` 径向渐变、全站 5 页默认参数寻优与全面审查 | 已完成 |
@@ -53,10 +53,10 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [CHANGELOG.md](./CHANGELOG.md) | 完整单小数版本变更历史（`v0.1` – `v10.2`） |
+| [CHANGELOG.md](./CHANGELOG.md) | 完整单小数版本变更历史（`v0.1` – `v10.4`） |
 
 ## 文档维护约定
 
 - **改界面** → 先读 `DESIGN.md`，保持淡紫 Claymorphism 与桌面端 `100dvh` 免外层滚动。
 - **改算法 / 接模型** → 先读 `NEGATIVE_RESULTS.md`，并用真实素材盲测验证观感指标后再改默认值。
-- **版本号规则** → 严格采用单小数累计递增（`v0.1` → `v1.0` → … → `v10.2`，逢 10 进 1，**禁止三段式版本号**），由 `npm test` 自动断言 `package.json` 与 `CHANGELOG.md` 严格一致。
+- **版本号规则** → 严格采用单小数累计递增（`v0.1` → `v1.0` → … → `v10.4`，逢 10 进 1，**禁止三段式版本号**），由 `npm test` 自动断言 `package.json` 与 `CHANGELOG.md` 严格一致。

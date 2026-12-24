@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://vectorkit.pages.dev"><img src="https://img.shields.io/badge/在线体验-vectorkit.pages.dev-8B6FF0?style=for-the-badge&logo=cloudflarepages&logoColor=white" alt="在线体验" /></a>
-  <a href="https://github.com/Ri1035/vectorkit/releases/latest"><img src="https://img.shields.io/badge/Version-v10.4-A78BFA?style=for-the-badge&logo=github&logoColor=white" alt="Version v10.4" /></a>
+  <a href="https://github.com/Ri1035/KOKA-SVG/releases/latest"><img src="https://img.shields.io/badge/Version-v10.4-A78BFA?style=for-the-badge&logo=github&logoColor=white" alt="Version v10.4" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-86EFAC?style=for-the-badge&labelColor=2A2340" alt="MIT License" /></a>
 </p>
 
@@ -21,7 +21,7 @@
   <img src="https://img.shields.io/badge/Zero_Upload-100%25_Local_Privacy-0E7A45?style=flat-square" alt="Local Privacy" />
 </p>
 
-[立即使用](https://vectorkit.pages.dev) · [版本发行](https://github.com/Ri1035/vectorkit/releases) · [更新日志](./docs/CHANGELOG.md) · [文档中心](./docs/README.md) · [问题反馈](https://github.com/Ri1035/vectorkit/issues)
+[立即使用](https://vectorkit.pages.dev) · [版本发行](https://github.com/Ri1035/KOKA-SVG/releases) · [更新日志](./docs/CHANGELOG.md) · [文档中心](./docs/README.md) · [问题反馈](https://github.com/Ri1035/KOKA-SVG/issues)
 
 </div>
 
@@ -68,6 +68,7 @@ flowchart LR
 
 | 维度 | 实测指标 |
 | :--- | :--- |
+| **精绘引擎独立分层与碎边清理（`v10.4`）** | 5 图 Post-SVGO 实测：同色连通图形拆为独立可拖拽 `<path>` + `<g id="#rrggbbff">`；`bc_1280` 体积 **`-40%`**（`68.6 → 41.3 KB`）、细长伪边 **`-75%`**、零面积碎点 **`47 → 1`**、PSNR **`+0.91 dB`**；`laptop_1024` 触控板 MSE **`1041 → 9.2`** |
 | **AI 2× 高清修复（压缩模糊图）** | `354×326 JPEG q=0.52`（11.9 KB）矢量化 PSNR **`+2.24 dB`**，干净低清 PNG 亦 **`+2.01 dB`**；WebGPU 耗时 `128²` 仅 **`170 ms`**、`354×326` 约 **`1.5 s`**（较 WASM 提速 **`6.9×`**） |
 | **原生渐变拟合（线性 + 径向）** | 偏心 3D 光泽球 **`+12.73 dB`**（圆心误差 `0.3 px`），聚光圆角图标路径命令 **`-92%`**；平涂插画回归集保持 **`0` 误触发** |
 | **高保真细节预设校准** | 4 图实测平均命令数 **`-94%`**、平均 PSNR **`+0.70 dB`**（图标单图最高 **`+3.90 dB`**） |
@@ -132,7 +133,7 @@ vectorkit/
 | 文档 | 内容摘要 |
 | :--- | :--- |
 | [docs/README.md](./docs/README.md) | 全部 38 份设计、规划、实测与交接文档总索引 |
-| [docs/CHANGELOG.md](./docs/CHANGELOG.md) | 完整单小数版本演进记录（`v0.1` – `v10.2`） |
+| [docs/CHANGELOG.md](./docs/CHANGELOG.md) | 完整单小数版本演进记录（`v0.1` – `v10.4`） |
 | [docs/PLAN_ROADMAP_V9.md](./docs/PLAN_ROADMAP_V9.md) | 架构演进总纲、里程碑回顾与验证纪律 |
 | [docs/PLAN_AI_UPSCALE_V101.md](./docs/PLAN_AI_UPSCALE_V101.md) | AI 2× 超分去噪三模型盲测与 WebGPU 加速设计 |
 | [docs/PLAN_V99_V100.md](./docs/PLAN_V99_V100.md) | 径向渐变引擎、全站参数寻优与全面深度审查报告 |

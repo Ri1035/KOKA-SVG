@@ -1,8 +1,8 @@
 # VectorKit v9 演进总纲（UI 工作台 + 软件图标生成 + 自研亚像素引擎路线）
 
 > **单一事实来源（防上下文淹没）**：本文档统筹后续演进方向与边界定义；新对话/切换模型交接请同时阅读 [`HANDOVER_NEXT_MODEL.md`](./HANDOVER_NEXT_MODEL.md)。
-> - **当前演进版本**：**`v10.2`**（`<linearGradient>` + `<radialGradient>` 全渐变亚像素精绘引擎 + 全软件 5 大工作台最优默认参数 + 全平台软件图标套件 + Cloudflare R2 自托管按需 AI 2× 高清修复（WebGPU 加速）与 AI 复杂抠图 + 全仓文档齐备；详见 [`PLAN_V99_V100.md`](./PLAN_V99_V100.md) 与 [`PLAN_AI_UPSCALE_V101.md`](./PLAN_AI_UPSCALE_V101.md)）
-> - **重构前历史回滚点**：**`v8.8`**（提交 `1c12930`，已打 Git Tag `v8.8` 与 GitHub Release，Cloudflare Pages 部署 `70406edc`）
+> - **当前演进版本**：**`v10.4`**（独立可拖拽 `<path>` + `<g id="#rrggbbff">` 分组与 SVGO 保真 + DAG 防死循环碎边消除 + 面积归一化色数聚类 + 恒定死区三阶段 L1 精修 + 全渐变亚像素精绘引擎 + 全平台软件图标套件 + Cloudflare R2 按需 AI 2× 高清修复与 AI 复杂抠图；详见 [`CHANGELOG.md`](./CHANGELOG.md) 与 [`HANDOVER_NEXT_MODEL.md`](./HANDOVER_NEXT_MODEL.md)）
+> - **关键稳定回滚点**：**`v10.2`**（提交 `a6a8da3`，精绘引擎深度重构前基线）与 **`v8.8`**（提交 `1c12930`，旧引擎历史基线），均已保留 Git Tag 与 GitHub Release
 
 ---
 
@@ -104,6 +104,11 @@
 
 - **`v10.1` 轻量 AI 2× 高清修复外挂 + ORT 1.22 WebGPU 加速**：基于压缩糊图与低清小图三模型盲测选用 `2xNomosUni_compact_otf_medium.onnx`（2.30 MB，CC-BY-4.0）托管至 R2；搭建共享 `ai-runtime.js`（WebGPU 优先、WASM SIMD 自动回退）与分块透明保真 `ai-upscale.js`，压缩图 SVG 还原度 `+2.24 dB`、WebGPU 提速 `6.9×`，并同步将 `IS-Net` 升级至 ORT 1.22 WASM SIMD（提速 ~26%）。
 - **`v10.2` README 视觉重构与全仓文档对齐**：美化根 `README.md`（首屏徽章 + Mermaid 架构图 + 实测指标表），修复全仓 9 处失效相对链接并同步更新文档索引与交接基线。
+
+### Phase 6 · `v10.3` – `v10.4`：精绘引擎独立分层、零碎边根治与高分稳态收官（已完成）
+
+- **`v10.3` 空间感知调色板与局部抗锯齿抑制**：引入 `hasMissedSolidPatch` 空间实心核守卫、逐区域内部代表色重估、夹层伪边消融、8-邻环保桥众数滤波与 `<g id="#rrggbbff">` + `0.15` 防白缝描边。
+- **`v10.4` 独立可拖拽图层与零碎边精绘封板**：基于 `v10.2` 干净重建并精选吸收 `v10.3` 零回归增益，将同色连通图形拆分为独立 `<path>`（带精确孔洞配对）并配置 SVGO 保真不焊死路径；以 DAG 防死循环吸收 + 面积归一化双级夹层消融 + 零面积退化环过滤根除悬浮弧条与碎点；按分辨率归一化颜色细化防高分炸色，对齐恒定死区三阶段 L1 精修与短折线抑制，在 5 图 Post-SVGO 实测上达成全指标正收益并完成收官发布。
 
 ---
 
